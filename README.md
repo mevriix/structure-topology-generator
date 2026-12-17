@@ -12,13 +12,35 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | Step | What | State |
 |---|---|---|
 | 1 | Geometry core and command line tool | **done** |
-| 2 | Desktop app: parameters, 3D viewport, Generate button | next |
-| 3 | Styles: organic tendrils, brutalist, weathering | planned |
+| 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
+| 3 | Styles: organic tendrils, brutalist, weathering | next |
 | 4 | Mould output: break-away shell, pour opening, splitting | planned |
 
-## Quick start
+## Desktop app
 
-Install Rust from <https://rustup.rs>, then:
+![Desktop app](docs/desktop-app.png)
+
+Install Rust from <https://rustup.rs>, then from this folder:
+
+```sh
+cargo run --release -p stg-app
+```
+
+The first build takes a few minutes; after that it starts instantly.
+
+- **New shape** (or Space) picks a random seed and generates. **Regenerate**
+  (or R) rebuilds with the same seed.
+- With **Live** ticked, every slider change regenerates straight away.
+- **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
+  to zoom, **double-click** to frame the shape.
+- The blue box is the printer's build volume; it turns red if the shape is too big.
+- **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
+  set under Quality) and writes the mesh plus a `.toml` with its settings.
+- **Save / Load settings…** keep parameter sets you like. The app also
+  remembers your last settings between launches.
+
+## Command line
+
 
 ```sh
 cargo run --release -p stg-cli -- generate --preview -o stand.3mf
@@ -63,6 +85,8 @@ default.
 - `crates/stg-core`: the library (SDF primitives, sections, generator,
   surface-nets mesher, STL/3MF export). The desktop app will use it directly.
 - `crates/stg-cli`: the `stg` command.
+- `crates/stg-app`: the desktop app (egui + wgpu). `examples/snapshot.rs`
+  renders the viewport to a PNG without opening a window.
 
 ## Notes
 

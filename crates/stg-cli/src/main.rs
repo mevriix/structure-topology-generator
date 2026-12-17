@@ -1,7 +1,6 @@
 //! `stg`: generate printable forms from the command line.
 
-use std::fs::{self, File};
-use std::io::BufWriter;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -90,19 +89,15 @@ fn main() -> Result<()> {
 fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
     let started = Instant::now();
     let g = generate(params).map_err(anyhow::Error::msg)?;
-    let ext = out
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let file =
-        BufWriter::new(File::create(out).with_context(|| format!("creating {}", out.display()))?);
-    let name = format!("stg seed {}", params.seed);
-    match ext.as_str() {
-        "stl" => export::write_stl(&g.mesh, file)?,
-        "3mf" => export::write_3mf(&g.mesh, &name, file)?,
-        other => bail!("unknown output format '.{other}': use .stl or .3mf"),
+    if export::Format::from_path(out).is_none() {
+        bail!(
+            "unknown output format for {}: use .stl or .3mf",
+            out.display()
+        );
     }
+    let name = format!("stg seed {}", params.seed);
+    export::write_file(&g.mesh, out, &name)
+        .with_context(|| format!("writing {}", out.display()))?;
     // Save the exact parameters next to the mesh so any shape can be recreated.
     let sidecar = out.with_extension("toml");
     fs::write(&sidecar, toml::to_string_pretty(params)?)?;

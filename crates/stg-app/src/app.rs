@@ -1,0 +1,653 @@
+//! The window: parameters on the left, the 3D view on the right.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{self, Color32, RichText};
+use eframe::wgpu;
+use glam::Vec3;
+use serde::{Deserialize, Serialize};
+use stg_core::Params;
+use stg_core::generator::{Stats, Strands, Style};
+use stg_core::section::{Profile, Section};
+
+use crate::viewport::{Camera, Renderer};
+use crate::worker::{Outcome, Worker};
+
+const STORAGE_KEY: &str = "stg-settings";
+
+/// What's remembered between launches.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    params: Params,
+    /// Voxel size used for the live preview, mm.
+    preview_resolution: f32,
+    /// Voxel size used when exporting, mm.
+    export_resolution: f32,
+    /// Regenerate automatically whenever a parameter changes.
+    auto_update: bool,
+    last_folder: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            params: Params::default(),
+            preview_resolution: 1.5,
+            export_resolution: 0.5,
+            auto_update: true,
+            last_folder: None,
+        }
+    }
+}
+
+pub struct App {
+    s: Settings,
+    worker: Worker,
+    renderer: Renderer,
+    camera: Camera,
+    texture: Option<egui::TextureId>,
+    redraw: bool,
+    /// Parameters of the shape currently on screen.
+    shown: Option<Params>,
+    stats: Option<Stats>,
+    took: Duration,
+    /// A parameter changed while a preview was running.
+    pending: bool,
+    first_mesh: bool,
+    message: Option<(String, bool)>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let rs = cc
+            .wgpu_render_state
+            .as_ref()
+            .expect("the app needs the wgpu renderer");
+        let s: Settings = cc
+            .storage
+            .and_then(|st| eframe::get_value(st, STORAGE_KEY))
+            .unwrap_or_default();
+        let mut renderer = Renderer::new(&rs.device);
+        let p = &s.params.printer;
+        renderer.set_build_volume(&rs.device, Vec3::from(p.build_volume), true);
+        let mut app = Self {
+            s,
+            worker: Worker::new(),
+            renderer,
+            camera: Camera::default(),
+            texture: None,
+            redraw: true,
+            shown: None,
+            stats: None,
+            took: Duration::ZERO,
+            pending: false,
+            first_mesh: true,
+            message: None,
+        };
+        app.start_preview(&cc.egui_ctx);
+        app
+    }
+
+    fn preview_params(&self) -> Params {
+        Params {
+            resolution: self.s.preview_resolution,
+            ..self.s.params.clone()
+        }
+    }
+
+    fn start_preview(&mut self, ctx: &egui::Context) {
+        if self.worker.previews_running > 0 {
+            self.pending = true;
+            return;
+        }
+        self.pending = false;
+        if let Err(e) = self.s.params.validate() {
+            self.message = Some((e, true));
+            return;
+        }
+        self.worker.preview(self.preview_params(), ctx);
+    }
+
+    fn new_shape(&mut self, ctx: &egui::Context) {
+        self.s.params.seed = random_seed();
+        self.start_preview(ctx);
+    }
+
+    fn handle_results(&mut self, ctx: &egui::Context, device: &wgpu::Device) {
+        for o in self.worker.poll() {
+            match o {
+                Outcome::Preview {
+                    job,
+                    params,
+                    result,
+                    took,
+                } => match result {
+                    Ok(g) if job == self.worker.latest => {
+                        self.renderer.set_mesh(device, &g.mesh);
+                        let fit = g.stats.fit;
+                        self.renderer
+                            .set_build_volume(device, fit.build_volume, fit.fits);
+                        if self.first_mesh {
+                            self.camera.frame(&g.stats.bounds);
+                            self.first_mesh = false;
+                        }
+                        self.stats = Some(g.stats);
+                        self.shown = Some(params);
+                        self.took = took;
+                        self.redraw = true;
+                        self.message = None;
+                    }
+                    Ok(_) => {} // superseded by a newer job
+                    Err(e) => self.message = Some((e, true)),
+                },
+                Outcome::Exported { path, result, took } => {
+                    self.message = Some(match result {
+                        Ok(s) => (
+                            format!(
+                                "Saved {} ({} triangles, {:.1}s)",
+                                path.file_name().unwrap_or_default().to_string_lossy(),
+                                s.triangles,
+                                took.as_secs_f32()
+                            ),
+                            false,
+                        ),
+                        Err(e) => (format!("Export failed: {e}"), true),
+                    });
+                }
+            }
+        }
+        if self.pending && self.worker.previews_running == 0 {
+            self.start_preview(ctx);
+        }
+    }
+
+    fn export(&mut self, ctx: &egui::Context) {
+        let p = &self.s.params;
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("3MF (Bambu Studio)", &["3mf"])
+            .add_filter("STL", &["stl"])
+            .set_file_name(format!("shape-seed-{}.3mf", p.seed));
+        if let Some(dir) = &self.s.last_folder {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(mut path) = dialog.save_file() {
+            if stg_core::export::Format::from_path(&path).is_none() {
+                path.set_extension("3mf");
+            }
+            self.s.last_folder = path.parent().map(Into::into);
+            let params = Params {
+                resolution: self.s.export_resolution,
+                ..p.clone()
+            };
+            self.message = Some((format!("Exporting at {:.2} mm…", params.resolution), false));
+            self.worker.export(params, path, ctx);
+        }
+    }
+
+    fn save_settings_file(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Settings", &["toml"])
+            .set_file_name(format!("shape-seed-{}.toml", self.s.params.seed));
+        if let Some(dir) = &self.s.last_folder {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            self.s.last_folder = path.parent().map(Into::into);
+            self.message = Some(
+                match toml::to_string_pretty(&self.s.params)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => ("Settings saved".into(), false),
+                    Err(e) => (format!("Couldn't save: {e}"), true),
+                },
+            );
+        }
+    }
+
+    fn load_settings_file(&mut self, ctx: &egui::Context) {
+        let mut dialog = rfd::FileDialog::new().add_filter("Settings", &["toml"]);
+        if let Some(dir) = &self.s.last_folder {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.s.last_folder = path.parent().map(Into::into);
+            let loaded = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|t| toml::from_str::<Params>(&t).map_err(|e| e.to_string()));
+            match loaded {
+                Ok(p) => {
+                    self.s.params = p;
+                    self.start_preview(ctx);
+                }
+                Err(e) => self.message = Some((format!("Couldn't load: {e}"), true)),
+            }
+        }
+    }
+
+    fn side_panel(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+
+        ui.add_space(6.0);
+        ui.heading("Structure Topology Generator");
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            let big = egui::vec2(140.0, 32.0);
+            if ui
+                .add_sized(
+                    big,
+                    egui::Button::new(RichText::new("🎲  New shape").strong()),
+                )
+                .on_hover_text("Random seed (Space)")
+                .clicked()
+            {
+                self.new_shape(&ctx);
+            }
+            if ui
+                .add_sized(big, egui::Button::new("⟳  Regenerate"))
+                .on_hover_text("Same seed (R)")
+                .clicked()
+            {
+                self.start_preview(&ctx);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Seed");
+            changed |= ui
+                .add(egui::DragValue::new(&mut self.s.params.seed).speed(0.2))
+                .changed();
+            if ui
+                .small_button("◀")
+                .on_hover_text("Previous seed")
+                .clicked()
+            {
+                self.s.params.seed = self.s.params.seed.saturating_sub(1);
+                changed = true;
+            }
+            if ui.small_button("▶").on_hover_text("Next seed").clicked() {
+                self.s.params.seed = self.s.params.seed.wrapping_add(1);
+                changed = true;
+            }
+            ui.checkbox(&mut self.s.auto_update, "Live")
+                .on_hover_text("Regenerate whenever a setting changes");
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let p = &mut self.s.params;
+                egui::CollapsingHeader::new("Overall")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        changed |= ui
+                            .add(egui::Slider::new(&mut p.height, 30.0..=256.0).text("height (mm)"))
+                            .changed();
+                    });
+                egui::CollapsingHeader::new("Bottom plate")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        changed |= section_ui(ui, "bottom", &mut p.bottom);
+                    });
+                egui::CollapsingHeader::new("Top plate")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        changed |= section_ui(ui, "top", &mut p.top);
+                        if ui.small_button("Copy bottom plate shape").clicked() {
+                            p.top.profile = p.bottom.profile.clone();
+                            changed = true;
+                        }
+                    });
+                egui::CollapsingHeader::new("Form: strands")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        let Style::Strands(s) = &mut p.style;
+                        changed |= strands_ui(ui, s);
+                    });
+                egui::CollapsingHeader::new("Quality")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.s.preview_resolution, 0.5..=4.0)
+                                    .text("preview voxel (mm)"),
+                            )
+                            .on_hover_text("Bigger is faster but blockier")
+                            .changed();
+                        ui.add(
+                            egui::Slider::new(&mut self.s.export_resolution, 0.25..=2.0)
+                                .text("export voxel (mm)"),
+                        )
+                        .on_hover_text("0.5 mm is plenty for a 0.4 mm nozzle");
+                    });
+                ui.add_space(8.0);
+                if ui.button("Reset all settings").clicked() {
+                    *p = Params::default();
+                    changed = true;
+                }
+            });
+
+        if changed && self.s.auto_update {
+            self.start_preview(&ctx);
+        }
+    }
+
+    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            if ui.button("💾  Export STL / 3MF…").clicked() {
+                self.export(&ctx);
+            }
+            if ui.button("Save settings…").clicked() {
+                self.save_settings_file();
+            }
+            if ui.button("Load settings…").clicked() {
+                self.load_settings_file(&ctx);
+            }
+            ui.separator();
+            if self.worker.busy() {
+                ui.spinner();
+            }
+            if let Some(s) = &self.stats {
+                let size = s.fit.size;
+                ui.label(format!("{:.0} × {:.0} × {:.0} mm", size.x, size.y, size.z));
+                ui.separator();
+                ui.label(format!("{:.0} cm³ concrete", s.volume_cm3));
+                ui.separator();
+                if s.fit.fits {
+                    ui.colored_label(
+                        Color32::from_rgb(40, 140, 60),
+                        format!("✔ fits {}", self.s.params.printer.name),
+                    );
+                } else {
+                    ui.colored_label(
+                        Color32::from_rgb(200, 40, 40),
+                        format!("✖ too big for {}", self.s.params.printer.name),
+                    );
+                }
+                ui.separator();
+                ui.weak(format!(
+                    "{} tris, {:.2}s",
+                    s.triangles,
+                    self.took.as_secs_f32()
+                ));
+            }
+            if let Some(shown) = &self.shown
+                && (shown.seed != self.s.params.seed || !same_shape(shown, &self.s.params))
+            {
+                ui.separator();
+                ui.colored_label(
+                    Color32::from_rgb(190, 120, 0),
+                    "settings changed: press Regenerate",
+                );
+            }
+        });
+        if let Some((m, err)) = &self.message {
+            let c = if *err {
+                Color32::from_rgb(200, 40, 40)
+            } else {
+                ui.visuals().text_color()
+            };
+            ui.colored_label(c, m);
+        }
+    }
+
+    fn viewport(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        let Some(rs) = frame.wgpu_render_state() else {
+            return;
+        };
+        let rect = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+
+        // Camera controls: left-drag orbit, right/middle-drag or shift-drag pan,
+        // scroll or pinch to zoom, double-click to frame the shape.
+        let shift = ui.input(|i| i.modifiers.shift);
+        let d = resp.drag_delta();
+        if d != egui::Vec2::ZERO {
+            if resp.dragged_by(egui::PointerButton::Primary) && !shift {
+                self.camera.orbit(d.x, d.y);
+            } else {
+                self.camera.pan(d.x, d.y, rect.height());
+            }
+            self.redraw = true;
+        }
+        if resp.hovered() {
+            let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+            if scroll != 0.0 || zoom != 1.0 {
+                self.camera.zoom((-scroll * 0.002).exp() / zoom);
+                self.redraw = true;
+            }
+        }
+        if resp.double_clicked()
+            && let Some(s) = &self.stats
+        {
+            self.camera.frame(&s.bounds);
+            self.redraw = true;
+        }
+
+        let ppp = ui.ctx().pixels_per_point();
+        let px = [
+            (rect.width() * ppp).round() as u32,
+            (rect.height() * ppp).round() as u32,
+        ];
+        if self.redraw || self.texture.is_none() {
+            let recreated = self
+                .renderer
+                .render(&rs.device, &rs.queue, &self.camera, px);
+            if let Some(view) = self.renderer.color_view() {
+                let mut r = rs.renderer.write();
+                match self.texture {
+                    Some(id) if recreated => r.update_egui_texture_from_wgpu_texture(
+                        &rs.device,
+                        view,
+                        wgpu::FilterMode::Linear,
+                        id,
+                    ),
+                    None => {
+                        self.texture = Some(r.register_native_texture(
+                            &rs.device,
+                            view,
+                            wgpu::FilterMode::Linear,
+                        ))
+                    }
+                    _ => {}
+                }
+            }
+            self.redraw = false;
+        }
+        if let Some(id) = self.texture {
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(id, rect, uv, Color32::WHITE);
+        }
+        ui.painter().text(
+            rect.left_bottom() + egui::vec2(10.0, -10.0),
+            egui::Align2::LEFT_BOTTOM,
+            "drag: orbit   shift/right-drag: pan   scroll: zoom   double-click: frame",
+            egui::FontId::proportional(12.0),
+            Color32::from_white_alpha(170),
+        );
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if let Some(rs) = frame.wgpu_render_state() {
+            let device = rs.device.clone();
+            self.handle_results(&ctx, &device);
+        }
+        // Keyboard shortcuts when no text field has focus.
+        if !ctx.egui_wants_keyboard_input() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                self.new_shape(&ctx);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+                self.start_preview(&ctx);
+            }
+        }
+
+        egui::Panel::left("params")
+            .default_size(330.0)
+            .min_size(280.0)
+            .show(ui, |ui| self.side_panel(ui));
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.bottom_bar(ui);
+            ui.add_space(4.0);
+        });
+        egui::CentralPanel::no_frame().show(ui, |ui| self.viewport(ui, frame));
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, STORAGE_KEY, &self.s);
+    }
+}
+
+/// Same parameters apart from preview resolution.
+fn same_shape(a: &Params, b: &Params) -> bool {
+    let mut a = a.clone();
+    a.resolution = b.resolution;
+    a == *b
+}
+
+fn random_seed() -> u64 {
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    stg_core::rng::Rng::new(t).next_u64() % 1_000_000
+}
+
+fn section_ui(ui: &mut egui::Ui, id: &str, s: &mut Section) -> bool {
+    let mut changed = false;
+    let kind = match s.profile {
+        Profile::Circle { .. } => "Circle",
+        Profile::Rect { .. } => "Rectangle",
+        Profile::Polygon { .. } => "Polygon",
+    };
+    let r = s.profile.inradius();
+    egui::ComboBox::from_id_salt(format!("{id}-shape"))
+        .selected_text(kind)
+        .show_ui(ui, |ui| {
+            let options = [
+                ("Circle", Profile::Circle { radius: r }),
+                (
+                    "Rectangle",
+                    Profile::Rect {
+                        width: 2.0 * r,
+                        depth: 2.0 * r,
+                        corner_radius: 5.0,
+                    },
+                ),
+                (
+                    "Polygon",
+                    Profile::Polygon {
+                        sides: 6,
+                        radius: r / (std::f32::consts::PI / 6.0).cos(),
+                    },
+                ),
+            ];
+            for (name, p) in options {
+                if ui.selectable_label(kind == name, name).clicked() && kind != name {
+                    s.profile = p;
+                    changed = true;
+                }
+            }
+        });
+    match &mut s.profile {
+        Profile::Circle { radius } => {
+            changed |= ui
+                .add(egui::Slider::new(radius, 10.0..=128.0).text("radius"))
+                .changed();
+        }
+        Profile::Rect {
+            width,
+            depth,
+            corner_radius,
+        } => {
+            changed |= ui
+                .add(egui::Slider::new(width, 20.0..=256.0).text("width"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(depth, 20.0..=256.0).text("depth"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(corner_radius, 0.0..=60.0).text("corner radius"))
+                .changed();
+        }
+        Profile::Polygon { sides, radius } => {
+            changed |= ui
+                .add(egui::Slider::new(sides, 3..=12).text("sides"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(radius, 10.0..=128.0).text("radius"))
+                .changed();
+        }
+    }
+    changed |= ui
+        .add(egui::Slider::new(&mut s.thickness, 2.0..=40.0).text("thickness"))
+        .changed();
+    changed |= ui
+        .add(egui::Slider::new(&mut s.rotation_deg, -180.0..=180.0).text("rotation (°)"))
+        .changed();
+    ui.horizontal(|ui| {
+        ui.label("offset");
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut s.offset[0])
+                    .speed(0.5)
+                    .prefix("x ")
+                    .suffix(" mm"),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut s.offset[1])
+                    .speed(0.5)
+                    .prefix("y ")
+                    .suffix(" mm"),
+            )
+            .changed();
+    });
+    changed
+}
+
+fn strands_ui(ui: &mut egui::Ui, s: &mut Strands) -> bool {
+    let mut c = false;
+    c |= ui
+        .add(egui::Slider::new(&mut s.count, 1..=24).text("count"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.radius_bottom, 1.0..=30.0).text("thickness at bottom"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.radius_top, 1.0..=30.0).text("thickness at top"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.wander, 0.0..=80.0).text("wander"))
+        .on_hover_text("How far strands bow sideways")
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.wiggle, 0.0..=20.0).text("wiggle"))
+        .on_hover_text("Smaller waves along each strand")
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.twist_deg, -360.0..=360.0).text("twist (°)"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.blend, 0.0..=40.0).text("blend"))
+        .on_hover_text("Fillet size where strands meet")
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.spread, 0.0..=1.0).text("spread"))
+        .on_hover_text("0 = attach at the centre, 1 = at the edge")
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut s.segments, 4..=64).text("smoothness"))
+        .changed();
+    c
+}

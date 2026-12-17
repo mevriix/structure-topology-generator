@@ -1,10 +1,45 @@
 //! STL and 3MF writers. Both are in millimetres, which slicers assume.
 
-use std::io::{self, Seek, Write};
+use std::fs::File;
+use std::io::{self, BufWriter, Seek, Write};
+use std::path::Path;
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::mesh::Mesh;
+
+/// File formats we can write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Stl,
+    ThreeMf,
+}
+
+impl Format {
+    /// Pick a format from a file extension (case-insensitive).
+    pub fn from_path(path: &Path) -> Option<Format> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "stl" => Some(Format::Stl),
+            "3mf" => Some(Format::ThreeMf),
+            _ => None,
+        }
+    }
+}
+
+/// Write `mesh` to `path`, choosing STL or 3MF from the extension.
+pub fn write_file(mesh: &Mesh, path: &Path, name: &str) -> io::Result<()> {
+    let format = Format::from_path(path).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unknown file type: use .stl or .3mf",
+        )
+    })?;
+    let file = BufWriter::new(File::create(path)?);
+    match format {
+        Format::Stl => write_stl(mesh, file),
+        Format::ThreeMf => write_3mf(mesh, name, file),
+    }
+}
 
 /// Binary STL.
 pub fn write_stl<W: Write>(mesh: &Mesh, mut w: W) -> io::Result<()> {

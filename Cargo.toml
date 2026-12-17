@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/stg-core", "crates/stg-cli"]
+members = ["crates/stg-core", "crates/stg-cli", "crates/stg-app"]
 
 [workspace.package]
 edition = "2024"

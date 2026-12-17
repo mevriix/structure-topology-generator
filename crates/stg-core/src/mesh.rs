@@ -68,6 +68,20 @@ impl Mesh {
             .count()
     }
 
+    /// Smooth per-vertex normals (area-weighted average of face normals).
+    pub fn vertex_normals(&self) -> Vec<Vec3> {
+        let mut n = vec![Vec3::ZERO; self.vertices.len()];
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.vertices[i as usize]);
+            let f = (b - a).cross(c - a); // length = 2 × area
+            for &i in t {
+                n[i as usize] += f;
+            }
+        }
+        n.iter_mut().for_each(|v| *v = v.normalize_or(Vec3::Z));
+        n
+    }
+
     /// Translate so the lowest point sits at Z = 0.
     pub fn drop_to_bed(&mut self) {
         let min_z = self.bounds().min.z;
@@ -385,6 +399,15 @@ mod tests {
         let c = Vec3::new(3.0, -2.0, 10.0);
         for v in &m.vertices {
             assert!(((*v - c).length() - 10.0).abs() < 0.5);
+        }
+    }
+
+    #[test]
+    fn vertex_normals_point_outward() {
+        let m = sphere_mesh(1.0);
+        let c = Vec3::new(3.0, -2.0, 10.0);
+        for (v, n) in m.vertices.iter().zip(m.vertex_normals()) {
+            assert!(n.dot((*v - c).normalize()) > 0.9);
         }
     }
 
