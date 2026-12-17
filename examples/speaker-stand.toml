@@ -1,0 +1,51 @@
+seed = 1
+height = 120.0
+resolution = 1.0
+
+[bottom]
+thickness = 8.0
+offset = [
+    0.0,
+    0.0,
+]
+rotation_deg = 0.0
+
+[bottom.profile]
+shape = "rect"
+width = 150.0
+depth = 170.0
+corner_radius = 10.0
+
+[top]
+thickness = 8.0
+offset = [
+    0.0,
+    0.0,
+]
+rotation_deg = 0.0
+
+[top.profile]
+shape = "rect"
+width = 130.0
+depth = 150.0
+corner_radius = 6.0
+
+[style]
+kind = "strands"
+count = 7
+radius_bottom = 7.0
+radius_top = 4.5
+wander = 25.0
+wiggle = 5.0
+twist_deg = 40.0
+blend = 10.0
+spread = 0.75
+segments = 24
+
+[printer]
+name = "Bambu Lab P1S"
+build_volume = [
+    256.0,
+    256.0,
+    256.0,
+]

@@ -1,0 +1,15 @@
+[package]
+name = "stg-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Signed-distance-field geometry core for the structure topology generator"
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+toml = "1.2.3"

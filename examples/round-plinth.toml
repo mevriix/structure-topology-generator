@@ -1,0 +1,23 @@
+# A round plinth: wide hexagonal base, smaller circular top, lots of twist.
+seed = 7
+height = 160.0
+resolution = 1.0
+
+[bottom]
+thickness = 10.0
+profile = { shape = "polygon", sides = 6, radius = 90.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "circle", radius = 55.0 }
+
+[style]
+kind = "strands"
+count = 9
+radius_bottom = 8.0
+radius_top = 4.0
+wander = 18.0
+wiggle = 3.0
+twist_deg = 120.0
+blend = 12.0
+spread = 0.8

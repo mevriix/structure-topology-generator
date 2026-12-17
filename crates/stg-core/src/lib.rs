@@ -1,0 +1,17 @@
+//! Geometry core for the structure topology generator.
+//!
+//! Shapes are modelled as signed distance fields (negative inside, positive
+//! outside), built from two constrained [`section::Section`]s and a seeded
+//! generator, then meshed with surface nets and exported as STL or 3MF.
+//! Units are millimetres throughout, with Z up and the bottom section at Z = 0.
+
+pub mod export;
+pub mod generator;
+pub mod mesh;
+pub mod printer;
+pub mod rng;
+pub mod sdf;
+pub mod section;
+
+pub use generator::{Generated, Params, generate};
+pub use mesh::Mesh;

@@ -1,0 +1,155 @@
+//! `stg`: generate printable forms from the command line.
+
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use stg_core::{Params, export, generate};
+
+mod preview;
+
+#[derive(Parser)]
+#[command(
+    name = "stg",
+    version,
+    about = "Procedurally generate forms between fixed sections, for 3D-printed concrete moulds"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Generate a shape and export it as STL or 3MF.
+    Generate {
+        /// TOML parameter file. Anything left out uses the defaults (a speaker stand).
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        /// Override the seed from the config.
+        #[arg(short, long)]
+        seed: Option<u64>,
+        /// Generate this many variations, using consecutive seeds.
+        #[arg(short = 'n', long, default_value_t = 1)]
+        count: u64,
+        /// Override the voxel size in mm (1.0 preview, 0.5 final).
+        #[arg(short, long)]
+        resolution: Option<f32>,
+        /// Output file; the extension (.stl or .3mf) picks the format.
+        /// With --count, the seed is added to the name.
+        #[arg(short, long, default_value = "shape.3mf")]
+        out: PathBuf,
+        /// Also save a PNG preview next to the output.
+        #[arg(short, long)]
+        preview: bool,
+    },
+    /// Print the default parameters as TOML, as a starting point for a config.
+    ExampleConfig,
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::ExampleConfig => print!("{}", toml::to_string_pretty(&Params::default())?),
+        Cmd::Generate {
+            config,
+            seed,
+            count,
+            resolution,
+            out,
+            preview,
+        } => {
+            let mut params = match &config {
+                Some(path) => {
+                    let text = fs::read_to_string(path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+                }
+                None => Params::default(),
+            };
+            if let Some(r) = resolution {
+                params.resolution = r;
+            }
+            let first = seed.unwrap_or(params.seed);
+            for s in first..first + count.max(1) {
+                params.seed = s;
+                let path = if count > 1 {
+                    with_seed(&out, s)
+                } else {
+                    out.clone()
+                };
+                run(&params, &path, preview)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
+    let started = Instant::now();
+    let g = generate(params).map_err(anyhow::Error::msg)?;
+    let ext = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let file =
+        BufWriter::new(File::create(out).with_context(|| format!("creating {}", out.display()))?);
+    let name = format!("stg seed {}", params.seed);
+    match ext.as_str() {
+        "stl" => export::write_stl(&g.mesh, file)?,
+        "3mf" => export::write_3mf(&g.mesh, &name, file)?,
+        other => bail!("unknown output format '.{other}': use .stl or .3mf"),
+    }
+    // Save the exact parameters next to the mesh so any shape can be recreated.
+    let sidecar = out.with_extension("toml");
+    fs::write(&sidecar, toml::to_string_pretty(params)?)?;
+
+    if preview {
+        preview::render_png(&g.mesh, 800, &out.with_extension("png"))?;
+    }
+
+    let s = g.stats;
+    let size = s.fit.size;
+    println!("{} (seed {})", out.display(), params.seed);
+    println!(
+        "  size      {:.1} x {:.1} x {:.1} mm",
+        size.x, size.y, size.z
+    );
+    println!("  volume    {:.0} cm³ of concrete", s.volume_cm3);
+    println!(
+        "  mesh      {} triangles at {:.2} mm voxels{}",
+        s.triangles,
+        s.voxel,
+        if s.bad_edges == 0 {
+            ", closed".to_string()
+        } else {
+            format!(", {} pinch edges (slicer auto-repairs)", s.bad_edges)
+        }
+    );
+    println!(
+        "  printer   {}",
+        if s.fit.fits {
+            format!("fits {}", params.printer.name)
+        } else {
+            format!(
+                "TOO BIG for {} ({:.0} x {:.0} x {:.0} mm)",
+                params.printer.name,
+                s.fit.build_volume.x,
+                s.fit.build_volume.y,
+                s.fit.build_volume.z
+            )
+        }
+    );
+    println!("  params    {}", sidecar.display());
+    println!("  took      {:.2?}", started.elapsed());
+    Ok(())
+}
+
+fn with_seed(path: &Path, seed: u64) -> PathBuf {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("shape");
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("3mf");
+    path.with_file_name(format!("{stem}-{seed}.{ext}"))
+}

@@ -1,0 +1,18 @@
+[package]
+name = "stg-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Command line front end for the structure topology generator"
+
+[[bin]]
+name = "stg"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+glam = "0.34.3"
+png = "0.18.1"
+stg-core = { path = "../stg-core" }
+toml = "1"
