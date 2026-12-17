@@ -14,7 +14,30 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 1 | Geometry core and command line tool | **done** |
 | 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
 | 3 | Styles: organic tendrils, brutalist, weathering | **done** |
-| 4 | Mould output: break-away shell, pour opening, splitting | next |
+| 4 | Mould output: break-away shell, pour opening, rim, score lines | **done** |
+
+## Moulds
+
+![Mould in the app](docs/mould-app.png)
+
+Tick **Show and export the mould** in the app (or pass `--mould` to the
+CLI) and you get a thin plastic shell around the shape instead of the shape:
+
+- **Open at the pour face**: the underside of the bottom plate. The mould is
+  already turned over, so print it exactly as exported (closed end on the bed,
+  opening up) and fill it the same way up. No supports end up inside it.
+- **Wall** 1.6 mm by default (four 0.4 mm perimeters). Meshing automatically
+  uses voxels under half the wall, so previews take a few seconds.
+- **Rim** around the opening stiffens it against the weight of wet concrete.
+  Its underside is bevelled at 45° so it prints without supports.
+- **Score lines**: grooves halfway through the wall on the outside, so the
+  shell snaps off along them once the concrete has cured.
+- The app and CLI show the concrete you'll need (volume and weight) and the
+  rough PLA weight of the mould.
+
+Casting tips: shapes with ceilings when upside down (the undersides of
+brutalist slabs, tendril curls) can trap air. Pour slowly and tap or vibrate
+the mould; vent holes are a possible next feature.
 
 ## Styles
 
@@ -116,8 +139,7 @@ default.
 
 - The CLI and the app warn if a shape comes out in several separate pieces
   (for example, voids that cut a slab loose).
-- The mesh is the **positive** (the concrete shape). Turning it into a mould
-  comes in step 4.
+- Without `--mould` the mesh is the **positive** (the concrete shape).
 - Very close strands can leave a few "pinch" edges at coarse resolutions; the
   CLI reports them and Bambu Studio repairs them on import. Using `-r 0.5`
   usually removes them.

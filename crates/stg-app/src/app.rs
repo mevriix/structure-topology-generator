@@ -9,6 +9,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
 use stg_core::generator::{Brutalist, Stats, Strands, Style, Tendrils};
+use stg_core::mould::Mould;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
 
@@ -313,6 +314,11 @@ impl App {
                     .show(ui, |ui| {
                         changed |= style_ui(ui, &mut p.style);
                     });
+                egui::CollapsingHeader::new("Mould")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        changed |= mould_ui(ui, &mut p.mould);
+                    });
                 egui::CollapsingHeader::new("Weathering")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -352,7 +358,7 @@ impl App {
 
     fn bottom_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("💾  Export STL / 3MF…").clicked() {
                 self.export(&ctx);
             }
@@ -370,7 +376,15 @@ impl App {
                 let size = s.fit.size;
                 ui.label(format!("{:.0} × {:.0} × {:.0} mm", size.x, size.y, size.z));
                 ui.separator();
-                ui.label(format!("{:.0} cm³ concrete", s.volume_cm3));
+                ui.label(format!(
+                    "{:.0} cm³ concrete ({:.1} kg)",
+                    s.concrete_cm3,
+                    s.concrete_cm3 * 2.4 / 1000.0
+                ));
+                if self.shown.as_ref().is_some_and(|p| p.mould.enabled) {
+                    ui.separator();
+                    ui.label(format!("mould ≈ {:.0} g PLA", s.volume_cm3 * 1.24));
+                }
                 ui.separator();
                 if s.fit.fits {
                     ui.colored_label(
@@ -829,6 +843,56 @@ fn brutalist_ui(ui: &mut egui::Ui, b: &mut Brutalist) -> bool {
         .add(egui::Slider::new(&mut b.voids, 0..=8).text("voids"))
         .on_hover_text("Openings punched through")
         .changed();
+    c
+}
+
+fn mould_ui(ui: &mut egui::Ui, m: &mut Mould) -> bool {
+    let mut c = ui
+        .checkbox(&mut m.enabled, RichText::new("Show and export the mould").strong())
+        .on_hover_text("A thin break-away shell, open at the bottom plate's underside, turned over for printing")
+        .changed();
+    ui.add_enabled_ui(m.enabled, |ui| {
+        let mut slider = |ui: &mut egui::Ui,
+                          v: &mut f32,
+                          r: std::ops::RangeInclusive<f32>,
+                          label: &str,
+                          tip: &str| {
+            let resp = ui.add(egui::Slider::new(v, r).text(label));
+            c |= if tip.is_empty() {
+                resp
+            } else {
+                resp.on_hover_text(tip)
+            }
+            .changed();
+        };
+        slider(
+            ui,
+            &mut m.wall,
+            0.8..=4.0,
+            "wall (mm)",
+            "1.6 mm = four 0.4 mm perimeters",
+        );
+        slider(
+            ui,
+            &mut m.rim,
+            0.0..=20.0,
+            "rim (mm)",
+            "Stiffening lip around the opening; 0 = none",
+        );
+        slider(ui, &mut m.rim_thickness, 1.0..=10.0, "rim thickness", "");
+        slider(
+            ui,
+            &mut m.score_depth,
+            0.0..=0.8,
+            "score depth",
+            "Fraction of the wall the grooves cut",
+        );
+        slider(ui, &mut m.score_width, 1.0..=4.0, "score width", "");
+        c |= ui
+            .add(egui::Slider::new(&mut m.score_lines, 0..=6).text("score lines"))
+            .on_hover_text("Grooves on the outside that make the shell easier to break off")
+            .changed();
+    });
     c
 }
 

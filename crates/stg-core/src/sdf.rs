@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::mould::MouldField;
 use crate::section::Profile;
 use crate::weathering::WeatherField;
 
@@ -101,6 +102,18 @@ pub enum Node {
     Weather {
         base: Box<Node>,
         field: Box<WeatherField>,
+    },
+    /// A mould around `base` (see [`crate::mould`]).
+    Mould {
+        base: Box<Node>,
+        field: Box<MouldField>,
+    },
+    /// `base` turned upside down (rotated 180° about the X axis, which keeps
+    /// it the right way round, unlike a mirror) and lifted so its old
+    /// `height` sits at Z = 0.
+    TurnOver {
+        base: Box<Node>,
+        height: f32,
     },
     /// Infinite slab between two heights; used to trim parts flat.
     ZRange {
@@ -206,6 +219,8 @@ impl Node {
                 d
             }
             Node::Weather { base, field } => field.apply(base.eval(p), p),
+            Node::Mould { base, field } => field.apply(base.eval(p), p),
+            Node::TurnOver { base, height } => base.eval(turn(p, *height)),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
                 let mut d = f32::INFINITY;
@@ -235,23 +250,31 @@ impl Node {
         }
     }
 
-    /// A distance estimate that is safe for skipping empty space: it has the
-    /// right sign wherever its magnitude is large, and changes no faster than
-    /// distance does. Equal to `eval` except around weathering, whose noise
-    /// can change quickly but only within `max_depth` under the surface.
-    pub fn bound_eval(&self, p: Vec3) -> f32 {
+    /// Bounds `(lo, hi)` on the distance at `p` that are safe for skipping
+    /// empty space: both change no faster than distance does, and the true
+    /// value lies between them. They equal `eval` except around weathering,
+    /// whose noise changes quickly but only within `max_depth` under the
+    /// surface, and anything built on top of it.
+    pub fn bound_range(&self, p: Vec3) -> (f32, f32) {
         match self {
             Node::Weather { base, field } => {
-                let b = base.bound_eval(p);
-                if b >= 0.0 {
-                    b
-                } else {
-                    (b + field.max_depth()).min(0.0)
-                }
+                let (lo, hi) = base.bound_range(p);
+                (lo, hi + field.range_pad())
             }
-            Node::Intersect { a, b } => a.bound_eval(p).max(b.bound_eval(p)),
-            Node::Subtract { base, cut } => base.bound_eval(p).max(-cut.eval(p)),
-            _ => self.eval(p),
+            Node::Mould { base, field } => field.apply_range(base.bound_range(p), p),
+            Node::TurnOver { base, height } => base.bound_range(turn(p, *height)),
+            Node::Intersect { a, b } => {
+                let (a, b) = (a.bound_range(p), b.bound_range(p));
+                (a.0.max(b.0), a.1.max(b.1))
+            }
+            Node::Subtract { base, cut } => {
+                let (b, c) = (base.bound_range(p), cut.bound_range(p));
+                (b.0.max(-c.1), b.1.max(-c.0))
+            }
+            _ => {
+                let d = self.eval(p);
+                (d, d)
+            }
         }
     }
 
@@ -285,6 +308,15 @@ impl Node {
                 )
             }
             Node::Weather { base, .. } => base.bounds(),
+            Node::Mould { base, field } => {
+                let b = base.bounds().expand(field.reach());
+                Aabb::new(Vec3::new(b.min.x, b.min.y, b.min.z.max(0.0)), b.max)
+            }
+            Node::TurnOver { base, height } => {
+                let b = base.bounds();
+                let (a, c) = (turn(b.min, *height), turn(b.max, *height));
+                Aabb::new(a.min(c), a.max(c))
+            }
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))
             }
@@ -303,6 +335,11 @@ impl Node {
             }
         }
     }
+}
+
+/// Rotate 180° about X and lift by `height`; its own inverse.
+fn turn(p: Vec3, height: f32) -> Vec3 {
+    Vec3::new(p.x, -p.y, height - p.z)
 }
 
 pub fn rotate2(v: Vec2, angle: f32) -> Vec2 {

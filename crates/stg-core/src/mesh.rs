@@ -209,35 +209,30 @@ pub struct MeshOutput {
 const BLOCK: usize = 8;
 
 pub fn mesh_sdf(shape: &Node, settings: MeshSettings) -> MeshOutput {
-    let raw = shape.bounds();
-    let mut voxel = settings.voxel.max(1e-3);
-    // Two voxels of padding each side keeps the grid border outside the solid.
-    let points = |v: f32| {
-        let n = ((raw.size() + 4.0 * v) / v).ceil() + 1.0;
-        n.x as f64 * n.y as f64 * n.z as f64
-    };
-    while points(voxel) > settings.max_points as f64 {
-        voxel *= 1.05;
-    }
-    // Nudge the grid off round numbers so flat faces at whole millimetres
-    // (plate tops, slab faces) never land exactly on grid points, where a
-    // distance of exactly zero makes contacts between parts ambiguous.
-    let nudge = Vec3::new(0.137, 0.291, 0.173) * voxel;
-    let bounds = raw.expand(2.0 * voxel);
-    let bounds = Aabb::new(bounds.min - nudge, bounds.max);
-    let dims = ((bounds.size() / voxel).ceil().as_uvec3() + 1)
-        .to_array()
-        .map(|d| d as usize);
-    let grid = Grid {
-        origin: bounds.min,
-        voxel,
-        dims,
-    };
+    let grid = Grid::fit(shape, settings);
     let values = sample(shape, &grid);
     MeshOutput {
         mesh: surface_nets(&grid, &values, settings.sharp.then_some(shape)),
-        voxel,
+        voxel: grid.voxel,
     }
+}
+
+/// Volume of a solid in mm³, by counting grid samples inside it. Cheaper
+/// than meshing; accurate to about a percent at a 1.5 mm voxel.
+pub fn solid_volume(shape: &Node, voxel: f32) -> f32 {
+    let grid = Grid::fit(
+        shape,
+        MeshSettings {
+            voxel,
+            max_points: 16_000_000,
+            sharp: false,
+        },
+    );
+    let inside = sample(shape, &grid)
+        .par_iter()
+        .filter(|&&d| d < 0.0)
+        .count();
+    inside as f32 * grid.voxel.powi(3)
 }
 
 struct Grid {
@@ -247,6 +242,33 @@ struct Grid {
 }
 
 impl Grid {
+    fn fit(shape: &Node, settings: MeshSettings) -> Grid {
+        let raw = shape.bounds();
+        let mut voxel = settings.voxel.max(1e-3);
+        // Two voxels of padding each side keeps the grid border outside the solid.
+        let points = |v: f32| {
+            let n = ((raw.size() + 4.0 * v) / v).ceil() + 1.0;
+            n.x as f64 * n.y as f64 * n.z as f64
+        };
+        while points(voxel) > settings.max_points as f64 {
+            voxel *= 1.05;
+        }
+        // Nudge the grid off round numbers so flat faces at whole millimetres
+        // (plate tops, slab faces) never land exactly on grid points, where a
+        // distance of exactly zero makes contacts between parts ambiguous.
+        let nudge = Vec3::new(0.137, 0.291, 0.173) * voxel;
+        let bounds = raw.expand(2.0 * voxel);
+        let origin = bounds.min - nudge;
+        let dims = (((bounds.max - origin) / voxel).ceil().as_uvec3() + 1)
+            .to_array()
+            .map(|d| d as usize);
+        Grid {
+            origin,
+            voxel,
+            dims,
+        }
+    }
+
     fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
         self.origin + Vec3::new(x as f32, y as f32, z as f32) * self.voxel
     }
@@ -278,8 +300,12 @@ fn sample(shape: &Node, g: &Grid) -> Vec<f32> {
                             (z0 + z1 - 1) as f32,
                         ) * 0.5
                             * g.voxel;
-                    let d = shape.bound_eval(centre);
-                    let far = d.abs() > half_diag + 1.5 * g.voxel;
+                    let (lo, hi) = shape.bound_range(centre);
+                    let margin = half_diag + 1.5 * g.voxel;
+                    // Far outside or deep inside: every point in the block has
+                    // the same sign, and that's all the mesher needs from it.
+                    let far = lo > margin || hi < -margin;
+                    let d = if lo > margin { lo } else { hi };
                     for z in z0..z1 {
                         for y in by..y1 {
                             for x in bx..x1 {
@@ -591,6 +617,17 @@ mod tests {
         for (v, n) in m.vertices.iter().zip(m.vertex_normals()) {
             assert!(n.dot((*v - c).normalize()) > 0.9);
         }
+    }
+
+    #[test]
+    fn solid_volume_estimate() {
+        let s = Node::Sphere {
+            center: Vec3::ZERO,
+            radius: 20.0,
+        };
+        let v = solid_volume(&s, 1.0);
+        let exact = 4.0 / 3.0 * PI * 8000.0;
+        assert!((v - exact).abs() / exact < 0.02, "{v} vs {exact}");
     }
 
     #[test]

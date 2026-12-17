@@ -85,6 +85,13 @@ impl WeatherField {
         self.w.max_depth()
     }
 
+    /// How far above the clean distance the weathered one can be. A pit can
+    /// open up to its radius anywhere in the affected band, so that's added
+    /// to the deepest cut.
+    pub fn range_pad(&self) -> f32 {
+        self.w.max_depth() + self.w.pitting.max(0.0) + 0.5
+    }
+
     /// Weather a clean distance `d` at `p`. Always returns a value >= `d`.
     pub fn apply(&self, d: f32, p: Vec3) -> f32 {
         let w = &self.w;
@@ -169,6 +176,20 @@ mod tests {
             );
             let d = (i as f32 * 0.37) % 12.0 - 8.0;
             assert!(f.apply(d, p) >= d);
+        }
+    }
+
+    #[test]
+    fn stays_within_range_pad() {
+        let f = heavy().field(1, (0.0, 100.0));
+        for i in 0..20000 {
+            let p = Vec3::new(
+                i as f32 * 0.31 % 50.0,
+                i as f32 * 0.17 % 40.0,
+                10.0 + i as f32 * 0.0013,
+            );
+            let d = (i as f32 * 0.37) % 16.0 - 12.0;
+            assert!(f.apply(d, p) <= d + f.range_pad());
         }
     }
 

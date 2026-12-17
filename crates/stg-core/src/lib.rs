@@ -8,6 +8,7 @@
 pub mod export;
 pub mod generator;
 pub mod mesh;
+pub mod mould;
 pub mod noise;
 pub mod printer;
 pub mod rng;
