@@ -1,0 +1,21 @@
+# Brutalist speaker stand: slabs on piers and fins, hard chamfered edges.
+seed = 4
+height = 120.0
+
+[bottom]
+thickness = 10.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 0.0 }
+
+[top]
+thickness = 10.0
+profile = { shape = "rect", width = 140.0, depth = 160.0, corner_radius = 0.0 }
+
+[style]
+kind = "brutalist"
+levels = 2
+piers = 4
+pier_size = 20.0
+fins = 0.3
+shift = 14.0
+rotation_jitter = 5.0
+chamfer = 1.5

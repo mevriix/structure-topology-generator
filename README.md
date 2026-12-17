@@ -13,8 +13,28 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 |---|---|---|
 | 1 | Geometry core and command line tool | **done** |
 | 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
-| 3 | Styles: organic tendrils, brutalist, weathering | next |
-| 4 | Mould output: break-away shell, pour opening, splitting | planned |
+| 3 | Styles: organic tendrils, brutalist, weathering | **done** |
+| 4 | Mould output: break-away shell, pour opening, splitting | next |
+
+## Styles
+
+| Tendrils | Brutalist | Brutalist, weathered |
+|---|---|---|
+| ![Tendrils](docs/tendrils-app.png) | ![Brutalist](docs/brutalist.png) | ![Weathered](docs/weathered-brutalist.png) |
+
+- **Strands**: smooth curving columns between the plates.
+- **Tendrils**: vine-like stems with side branches that end in curls. Keep
+  *thinnest tip* at 2.5 mm or more so concrete fills them.
+- **Brutalist**: stacked slabs on piers and fins, chamfered edges, optional
+  solid core and voids punched through. Piers always stand fully on the slabs
+  above and below, so nothing floats.
+- **Weathering** (any style): erosion gouges, pits and cracks. It only ever
+  removes material, keeps the top and bottom faces flat by default, and loose
+  crumbs it cuts off are deleted automatically. Use a 0.5 mm export voxel for
+  fine cracks.
+
+Hard edges stay crisp because the mesher uses dual contouring (*sharp edges*
+under Quality; on by default).
 
 ## Desktop app
 
@@ -26,7 +46,9 @@ Install Rust from <https://rustup.rs>, then from this folder:
 cargo run --release -p stg-app
 ```
 
-The first build takes a few minutes; after that it starts instantly.
+The first build takes a few minutes; after that it starts instantly. To open
+a saved shape directly: `cargo run --release -p stg-app -- examples/tendrils.toml`
+(the `.toml` saved next to every export works too).
 
 - **New shape** (or Space) picks a random seed and generates. **Regenerate**
   (or R) rebuilds with the same seed.
@@ -73,10 +95,12 @@ default.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.
-- **`style`**: what fills the space. For now only `strands`:
-  `count`, `radius_bottom`, `radius_top`, `wander` (sideways bow),
-  `wiggle` (small waves), `twist_deg`, `blend` (fillet size), `spread`
-  (0 = attach at the centre, 1 = at the edge), `segments`.
+- **`style`**: what fills the space, with `kind` = `strands`, `tendrils` or
+  `brutalist`. See `examples/` for each one's settings; the field comments in
+  `crates/stg-core/src/styles.rs` describe them all.
+- **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
+  `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
+- **`sharp_edges`**: crisp hard edges when meshing (default true).
 - **`resolution`**: voxel size. 1.0 for previews, 0.5 for prints.
 - **`printer`**: build volume to check against (defaults to a Bambu Lab P1S).
 
@@ -90,6 +114,8 @@ default.
 
 ## Notes
 
+- The CLI and the app warn if a shape comes out in several separate pieces
+  (for example, voids that cut a slab loose).
 - The mesh is the **positive** (the concrete shape). Turning it into a mould
   comes in step 4.
 - Very close strands can leave a few "pinch" edges at coarse resolutions; the

@@ -14,6 +14,14 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Structure Topology Generator",
         options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+        Box::new(|cc| {
+            // `stg-app some-shape.toml` opens with those settings, e.g. the
+            // sidecar saved next to an export.
+            let initial = std::env::args().nth(1).map(|path| {
+                let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                toml::from_str(&text).map_err(|e: toml::de::Error| e.to_string())
+            });
+            Ok(Box::new(app::App::new(cc, initial)))
+        }),
     )
 }

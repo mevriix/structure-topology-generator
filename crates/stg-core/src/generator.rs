@@ -1,8 +1,5 @@
 //! Turns [`Params`] into a shape: two fixed plates plus a seeded form between them.
 
-use std::f32::consts::{PI, TAU};
-
-use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
@@ -10,6 +7,9 @@ use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
 use crate::sdf::{Aabb, Node};
 use crate::section::{Profile, Section};
+pub use crate::styles::{Brutalist, Strands, Tendrils};
+use crate::styles::{brutalist, strands, tendrils};
+use crate::weathering::Weathering;
 
 /// Everything needed to reproduce a shape. Same params + same seed = same shape.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,11 @@ pub struct Params {
     pub bottom: Section,
     pub top: Section,
     pub style: Style,
+    /// Optional erosion, pitting and cracks on top of the style.
+    pub weathering: Weathering,
+    /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
+    /// look the same either way.
+    pub sharp_edges: bool,
     /// Voxel size for meshing, mm. 1.0 is a good preview; 0.5 for final prints.
     pub resolution: f32,
     pub printer: Printer,
@@ -53,63 +58,39 @@ impl Default for Params {
                 rotation_deg: 0.0,
             },
             style: Style::default(),
+            weathering: Weathering::default(),
+            sharp_edges: true,
             resolution: 1.0,
             printer: Printer::default(),
         }
     }
 }
 
-/// How the space between the plates is filled. More styles (brutalist,
-/// branching tendrils, weathering) arrive in step 3.
+/// How the space between the plates is filled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Style {
     /// Curving tapered strands from the bottom plate to the top, blended together.
     Strands(Strands),
+    /// Vine-like stems with branches that end in curls.
+    Tendrils(Tendrils),
+    /// Stacked slabs on piers and fins, hard edges.
+    Brutalist(Brutalist),
+}
+
+impl Style {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Style::Strands(_) => "Strands",
+            Style::Tendrils(_) => "Tendrils",
+            Style::Brutalist(_) => "Brutalist",
+        }
+    }
 }
 
 impl Default for Style {
     fn default() -> Self {
         Style::Strands(Strands::default())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Strands {
-    /// Number of strands.
-    pub count: u32,
-    /// Strand radius where it meets the bottom plate, mm.
-    pub radius_bottom: f32,
-    /// Strand radius where it meets the top plate, mm.
-    pub radius_top: f32,
-    /// How far strands bow sideways, mm.
-    pub wander: f32,
-    /// Amplitude of the smaller wiggles along each strand, mm.
-    pub wiggle: f32,
-    /// How far strands rotate around the centre from bottom to top, degrees.
-    pub twist_deg: f32,
-    /// Fillet radius where strands meet each other and the plates, mm.
-    pub blend: f32,
-    /// Where strands attach: 0 = all at the centre, 1 = right at the plate edge.
-    pub spread: f32,
-    /// Capsule segments per strand. More is smoother and slower.
-    pub segments: u32,
-}
-
-impl Default for Strands {
-    fn default() -> Self {
-        Self {
-            count: 7,
-            radius_bottom: 7.0,
-            radius_top: 4.5,
-            wander: 25.0,
-            wiggle: 5.0,
-            twist_deg: 40.0,
-            blend: 10.0,
-            spread: 0.75,
-            segments: 24,
-        }
     }
 }
 
@@ -142,6 +123,19 @@ impl Params {
                     return Err("strand radii must be positive".into());
                 }
             }
+            Style::Tendrils(t) => {
+                if t.stems == 0 {
+                    return Err("tendrils need at least one stem".into());
+                }
+                if t.radius_bottom <= 0.0 || t.radius_top <= 0.0 || t.min_radius <= 0.0 {
+                    return Err("tendril radii must be positive".into());
+                }
+            }
+            Style::Brutalist(b) => {
+                if b.pier_size <= 0.0 || b.slab_thickness <= 0.0 || b.slab_scale <= 0.0 {
+                    return Err("brutalist sizes must be positive".into());
+                }
+            }
         }
         Ok(())
     }
@@ -152,16 +146,42 @@ impl Params {
         let mut rng = Rng::new(self.seed);
         let bottom = plate(&self.bottom, 0.0);
         let top = plate(&self.top, self.height - self.top.thickness);
-        let (form, k) = match &self.style {
-            Style::Strands(s) => (strands(self, s, &mut rng), s.blend),
+        // Parts blend into each other and into the plates.
+        let shape = match &self.style {
+            Style::Strands(s) => {
+                let mut parts = vec![bottom, top];
+                parts.extend(strands(self, s, &mut rng));
+                Node::smooth_union(parts, s.blend)
+            }
+            Style::Tendrils(t) => {
+                let mut parts = vec![bottom, top];
+                parts.extend(tendrils(self, t, &mut rng));
+                Node::smooth_union(parts, t.blend)
+            }
+            Style::Brutalist(b) => {
+                let (parts, voids) = brutalist(self, b, &mut rng);
+                let mut form = Node::smooth_union(parts, b.blend);
+                if !voids.is_empty() {
+                    form = Node::subtract(form, Node::union(voids));
+                }
+                Node::smooth_union(vec![bottom, top, form], b.blend)
+            }
         };
-        // Strands blend into each other and into the plates, then everything
-        // is trimmed so the plates' outer faces stay flat and the overall
-        // height is exactly what was asked for.
-        let mut parts = vec![bottom, top];
-        parts.extend(form);
+        let shape = if self.weathering.is_active() {
+            let field = self
+                .weathering
+                .field(rng.fork(0xEA7).next_u64(), (0.0, self.height));
+            Node::Weather {
+                base: Box::new(shape),
+                field: Box::new(field),
+            }
+        } else {
+            shape
+        };
+        // Trim so the plates' outer faces stay flat and the overall height is
+        // exactly what was asked for.
         Ok(Node::intersect(
-            Node::smooth_union(parts, k),
+            shape,
             Node::ZRange {
                 z0: 0.0,
                 z1: self.height,
@@ -180,76 +200,6 @@ fn plate(s: &Section, z0: f32) -> Node {
     }
 }
 
-fn strands(p: &Params, s: &Strands, rng: &mut Rng) -> Vec<Node> {
-    let z_start = p.bottom.thickness * 0.5;
-    let z_end = p.height - p.top.thickness * 0.5;
-    let rise = z_end - z_start;
-    let n = s.count as usize;
-    let segs = s.segments as usize;
-    let base_phase = rng.range(0.0, TAU);
-    let mut nodes = Vec::with_capacity(n * segs);
-
-    for i in 0..n {
-        let mut r = rng.fork(i as u64 + 1);
-        let a0 = base_phase + TAU * i as f32 / n as f32 + r.signed() * PI / n as f32 * 0.6;
-        let a1 = a0 + p_twist(s) + r.signed() * PI / n as f32 * 0.4;
-        let start = anchor(
-            &p.bottom,
-            a0,
-            s.spread * r.range(0.65, 1.0),
-            s.radius_bottom,
-        );
-        let end = anchor(&p.top, a1, s.spread * r.range(0.65, 1.0), s.radius_top);
-        let p0 = start.extend(z_start);
-        let p3 = end.extend(z_end);
-        // Bezier handles rise vertically from each plate so strands leave the
-        // plates cleanly, then bow sideways by up to `wander`.
-        let bow = |r: &mut Rng| Vec3::new(r.signed(), r.signed(), 0.0) * s.wander;
-        let p1 = p0 + Vec3::Z * rise * 0.35 + bow(&mut r);
-        let p2 = p3 - Vec3::Z * rise * 0.35 + bow(&mut r);
-        let (fx, fy) = (r.range(1.0, 3.0), r.range(1.0, 3.0));
-        let (phx, phy) = (r.range(0.0, TAU), r.range(0.0, TAU));
-
-        let point = |t: f32| {
-            let u = 1.0 - t;
-            let b = p0 * (u * u * u)
-                + p1 * (3.0 * u * u * t)
-                + p2 * (3.0 * u * t * t)
-                + p3 * (t * t * t);
-            let env = (PI * t).sin();
-            let w = Vec3::new((TAU * fx * t + phx).sin(), (TAU * fy * t + phy).sin(), 0.0);
-            b + w * s.wiggle * env
-        };
-        let radius = |t: f32| s.radius_bottom + (s.radius_top - s.radius_bottom) * t;
-
-        let mut prev = point(0.0);
-        for j in 1..=segs {
-            let t0 = (j - 1) as f32 / segs as f32;
-            let t1 = j as f32 / segs as f32;
-            let next = point(t1);
-            nodes.push(Node::Capsule {
-                a: prev,
-                b: next,
-                ra: radius(t0),
-                rb: radius(t1),
-            });
-            prev = next;
-        }
-    }
-    nodes
-}
-
-fn p_twist(s: &Strands) -> f32 {
-    s.twist_deg.to_radians()
-}
-
-/// A point on the plate, pulled in so a strand of `radius` stays on the plate.
-fn anchor(section: &Section, angle: f32, fraction: f32, radius: f32) -> Vec2 {
-    let edge = section.profile.radius_at(angle - section.rotation());
-    let max_frac = ((edge - radius - 1.0) / edge).max(0.0);
-    section.point_at(angle, fraction.min(max_frac))
-}
-
 /// A generated shape and its mesh.
 pub struct Generated {
     pub shape: Node,
@@ -266,6 +216,10 @@ pub struct Stats {
     /// Edges where the mesh isn't cleanly closed (0 is perfect). A handful
     /// of pinch points is normal for very close strands; slicers fix them.
     pub bad_edges: usize,
+    /// Separate pieces in the mesh; 1 is what you want.
+    pub pieces: usize,
+    /// Tiny loose pieces (under 1% of the main one) that were deleted.
+    pub crumbs_removed: usize,
     /// Voxel size actually used (it grows if the requested one would be too fine).
     pub voxel: f32,
     pub fit: Fit,
@@ -281,6 +235,8 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         },
     );
     let mut mesh = out.mesh;
+    // Weathering can cut off tiny loose crumbs; they'd be debris in a mould.
+    let crumbs = mesh.remove_crumbs(0.01);
     mesh.drop_to_bed();
     let bounds = mesh.bounds();
     let stats = Stats {
@@ -288,6 +244,8 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         triangles: mesh.triangles.len(),
         volume_cm3: mesh.volume() / 1000.0,
         bad_edges: mesh.bad_edges(),
+        pieces: mesh.components(),
+        crumbs_removed: crumbs,
         voxel: out.voxel,
         fit: params.printer.check(&bounds),
     };
@@ -297,6 +255,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
 
     fn quick() -> Params {
         Params {
@@ -319,6 +278,7 @@ mod tests {
             s.bounds.size().z
         );
         assert!(s.bounds.min.z.abs() < 1e-4);
+        assert_eq!(s.pieces, 1);
     }
 
     #[test]
@@ -371,6 +331,56 @@ mod tests {
             ..Default::default()
         });
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn every_style_generates_one_piece() {
+        let styles = [
+            Style::Strands(Strands::default()),
+            Style::Tendrils(Tendrils::default()),
+            Style::Brutalist(Brutalist::default()),
+        ];
+        for style in styles {
+            let name = style.name();
+            let p = Params { style, ..quick() };
+            let g = generate(&p).unwrap();
+            assert!(g.stats.fit.fits, "{name}");
+            assert_eq!(g.stats.pieces, 1, "{name}");
+            assert!((g.stats.bounds.size().z - p.height).abs() < 1.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn weathering_only_removes_material() {
+        let clean = generate(&quick()).unwrap().stats.volume_cm3;
+        let mut p = quick();
+        p.weathering = Weathering {
+            erosion: 2.0,
+            pitting: 1.5,
+            pit_density: 0.4,
+            cracks: 2.0,
+            ..Default::default()
+        };
+        let worn = generate(&p).unwrap().stats;
+        assert!(worn.volume_cm3 < clean, "{} vs {clean}", worn.volume_cm3);
+        assert!(worn.volume_cm3 > clean * 0.7);
+    }
+
+    #[test]
+    fn strands_seed_unchanged_by_refactor() {
+        // Shapes saved before step 3 must still come out the same: the
+        // default stand measured 649 cm³ at 1 mm then.
+        let g = generate(&Params {
+            resolution: 1.0,
+            sharp_edges: false,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(
+            (g.stats.volume_cm3 - 649.5).abs() < 3.0,
+            "{}",
+            g.stats.volume_cm3
+        );
     }
 
     #[test]

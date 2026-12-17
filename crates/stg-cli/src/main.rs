@@ -124,6 +124,15 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
             format!(", {} pinch edges (slicer auto-repairs)", s.bad_edges)
         }
     );
+    if s.crumbs_removed > 0 {
+        println!("  cleanup   removed {} loose crumbs", s.crumbs_removed);
+    }
+    if s.pieces > 1 {
+        println!(
+            "  WARNING   {} separate pieces: some parts aren't connected",
+            s.pieces
+        );
+    }
     println!(
         "  printer   {}",
         if s.fit.fits {

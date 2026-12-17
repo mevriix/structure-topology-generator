@@ -8,10 +8,13 @@
 pub mod export;
 pub mod generator;
 pub mod mesh;
+pub mod noise;
 pub mod printer;
 pub mod rng;
 pub mod sdf;
 pub mod section;
+pub mod styles;
+pub mod weathering;
 
 pub use generator::{Generated, Params, generate};
 pub use mesh::Mesh;

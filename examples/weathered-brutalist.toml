@@ -1,0 +1,30 @@
+# The brutalist stand after fifty years outdoors.
+seed = 4
+height = 120.0
+
+[bottom]
+thickness = 10.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 0.0 }
+
+[top]
+thickness = 10.0
+profile = { shape = "rect", width = 140.0, depth = 160.0, corner_radius = 0.0 }
+
+[style]
+kind = "brutalist"
+levels = 2
+piers = 4
+pier_size = 20.0
+fins = 0.3
+shift = 14.0
+core = 40.0
+voids = 2
+chamfer = 1.5
+
+[weathering]
+erosion = 2.0
+erosion_scale = 12.0
+pitting = 1.5
+pit_density = 0.3
+cracks = 2.5
+crack_width = 1.5

@@ -7,6 +7,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::section::Profile;
+use crate::weathering::WeatherField;
 
 /// Axis-aligned bounding box.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +88,19 @@ pub enum Node {
         rotation: f32,
         z0: f32,
         z1: f32,
+    },
+    /// Box with half-extents `half`, rotated `rotation` radians about Z, with
+    /// every edge chamfered by `chamfer` mm.
+    Cuboid {
+        center: Vec3,
+        half: Vec3,
+        rotation: f32,
+        chamfer: f32,
+    },
+    /// Weathering applied to `base` (only ever removes material).
+    Weather {
+        base: Box<Node>,
+        field: Box<WeatherField>,
     },
     /// Infinite slab between two heights; used to trim parts flat.
     ZRange {
@@ -170,6 +184,28 @@ impl Node {
                 let w = Vec2::new(d2, dz);
                 w.max(Vec2::ZERO).length() + w.x.max(w.y).min(0.0)
             }
+            Node::Cuboid {
+                center,
+                half,
+                rotation,
+                chamfer,
+            } => {
+                let l = p - *center;
+                let xy = rotate2(Vec2::new(l.x, l.y), -*rotation);
+                let q = Vec3::new(xy.x, xy.y, l.z).abs() - *half;
+                let mut d = q.max(Vec3::ZERO).length() + q.max_element().min(0.0);
+                if *chamfer > 0.0 {
+                    // Cut each edge with a 45° plane.
+                    let c = *chamfer;
+                    let k = std::f32::consts::FRAC_1_SQRT_2;
+                    d = d
+                        .max((q.x + q.y + c) * k)
+                        .max((q.y + q.z + c) * k)
+                        .max((q.x + q.z + c) * k);
+                }
+                d
+            }
+            Node::Weather { base, field } => field.apply(base.eval(p), p),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
                 let mut d = f32::INFINITY;
@@ -199,6 +235,26 @@ impl Node {
         }
     }
 
+    /// A distance estimate that is safe for skipping empty space: it has the
+    /// right sign wherever its magnitude is large, and changes no faster than
+    /// distance does. Equal to `eval` except around weathering, whose noise
+    /// can change quickly but only within `max_depth` under the surface.
+    pub fn bound_eval(&self, p: Vec3) -> f32 {
+        match self {
+            Node::Weather { base, field } => {
+                let b = base.bound_eval(p);
+                if b >= 0.0 {
+                    b
+                } else {
+                    (b + field.max_depth()).min(0.0)
+                }
+            }
+            Node::Intersect { a, b } => a.bound_eval(p).max(b.bound_eval(p)),
+            Node::Subtract { base, cut } => base.bound_eval(p).max(-cut.eval(p)),
+            _ => self.eval(p),
+        }
+    }
+
     /// Conservative bounding box of the solid.
     pub fn bounds(&self) -> Aabb {
         match self {
@@ -220,6 +276,15 @@ impl Node {
                     Vec3::new(offset.x + r, offset.y + r, *z1),
                 )
             }
+            Node::Cuboid { center, half, .. } => {
+                // Rotation about Z can swing corners out to the XY diagonal.
+                let r = Vec2::new(half.x, half.y).length();
+                Aabb::new(
+                    *center - Vec3::new(r, r, half.z),
+                    *center + Vec3::new(r, r, half.z),
+                )
+            }
+            Node::Weather { base, .. } => base.bounds(),
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))
             }
@@ -291,6 +356,41 @@ mod tests {
         assert!(close(e.eval(Vec3::new(8.0, 0.0, 1.0)), 3.0));
         assert!(close(e.eval(Vec3::new(0.0, 0.0, 5.0)), 3.0));
         assert!(e.eval(Vec3::new(0.0, 0.0, 1.0)) < 0.0);
+    }
+
+    #[test]
+    fn cuboid_distance_and_rotation() {
+        let b = Node::Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::new(10.0, 2.0, 5.0),
+            rotation: 0.0,
+            chamfer: 0.0,
+        };
+        assert!(close(b.eval(Vec3::new(12.0, 0.0, 0.0)), 2.0));
+        let r = Node::Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::new(10.0, 2.0, 5.0),
+            rotation: std::f32::consts::FRAC_PI_2,
+            chamfer: 0.0,
+        };
+        // Rotated 90°, the long side runs along Y.
+        assert!(r.eval(Vec3::new(0.0, 9.0, 0.0)) < 0.0);
+        assert!(r.eval(Vec3::new(9.0, 0.0, 0.0)) > 0.0);
+    }
+
+    #[test]
+    fn chamfer_cuts_corners_only() {
+        let c = Node::Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::splat(5.0),
+            rotation: 0.0,
+            chamfer: 2.0,
+        };
+        assert!(
+            c.eval(Vec3::new(4.5, 4.5, 0.0)) > 0.0,
+            "edge should be cut away"
+        );
+        assert!(c.eval(Vec3::new(4.5, 0.0, 0.0)) < 0.0, "face centre stays");
     }
 
     #[test]

@@ -8,8 +8,9 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Stats, Strands, Style};
+use stg_core::generator::{Brutalist, Stats, Strands, Style, Tendrils};
 use stg_core::section::{Profile, Section};
+use stg_core::weathering::Weathering;
 
 use crate::viewport::{Camera, Renderer};
 use crate::worker::{Outcome, Worker};
@@ -60,7 +61,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<Result<Params, String>>) -> Self {
         let rs = cc
             .wgpu_render_state
             .as_ref()
@@ -86,6 +87,11 @@ impl App {
             first_mesh: true,
             message: None,
         };
+        match initial {
+            Some(Ok(p)) => app.s.params = p,
+            Some(Err(e)) => app.message = Some((format!("Couldn't open settings: {e}"), true)),
+            None => {}
+        }
         app.start_preview(&cc.egui_ctx);
         app
     }
@@ -302,11 +308,15 @@ impl App {
                             changed = true;
                         }
                     });
-                egui::CollapsingHeader::new("Form: strands")
+                egui::CollapsingHeader::new("Form")
                     .default_open(true)
                     .show(ui, |ui| {
-                        let Style::Strands(s) = &mut p.style;
-                        changed |= strands_ui(ui, s);
+                        changed |= style_ui(ui, &mut p.style);
+                    });
+                egui::CollapsingHeader::new("Weathering")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        changed |= weathering_ui(ui, &mut p.weathering);
                     });
                 egui::CollapsingHeader::new("Quality")
                     .default_open(false)
@@ -323,6 +333,10 @@ impl App {
                                 .text("export voxel (mm)"),
                         )
                         .on_hover_text("0.5 mm is plenty for a 0.4 mm nozzle");
+                        changed |= ui
+                            .checkbox(&mut p.sharp_edges, "sharp edges")
+                            .on_hover_text("Keep hard edges crisp (best for brutalist)")
+                            .changed();
                     });
                 ui.add_space(8.0);
                 if ui.button("Reset all settings").clicked() {
@@ -367,6 +381,16 @@ impl App {
                     ui.colored_label(
                         Color32::from_rgb(200, 40, 40),
                         format!("✖ too big for {}", self.s.params.printer.name),
+                    );
+                }
+                if s.pieces > 1 {
+                    ui.separator();
+                    ui.colored_label(
+                        Color32::from_rgb(200, 40, 40),
+                        format!("✖ {} separate pieces", s.pieces),
+                    )
+                    .on_hover_text(
+                        "Some parts aren't connected (voids or cracks can cut them off)",
                     );
                 }
                 ui.separator();
@@ -614,6 +638,265 @@ fn section_ui(ui: &mut egui::Ui, id: &str, s: &mut Section) -> bool {
             .changed();
     });
     changed
+}
+
+fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
+    let mut changed = false;
+    let current = style.name();
+    egui::ComboBox::from_id_salt("style")
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            let options = [
+                Style::Strands(Strands::default()),
+                Style::Tendrils(Tendrils::default()),
+                Style::Brutalist(Brutalist::default()),
+            ];
+            for o in options {
+                let name = o.name();
+                if ui.selectable_label(current == name, name).clicked() && current != name {
+                    *style = o;
+                    changed = true;
+                }
+            }
+        });
+    changed |= match style {
+        Style::Strands(s) => strands_ui(ui, s),
+        Style::Tendrils(t) => tendrils_ui(ui, t),
+        Style::Brutalist(b) => brutalist_ui(ui, b),
+    };
+    changed
+}
+
+fn tendrils_ui(ui: &mut egui::Ui, t: &mut Tendrils) -> bool {
+    let mut c = false;
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        let resp = ui.add(egui::Slider::new(v, r).text(label));
+        c |= if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        }
+        .changed();
+    };
+    slider(
+        ui,
+        &mut t.radius_bottom,
+        2.0..=30.0,
+        "stem thickness at bottom",
+        "",
+    );
+    slider(
+        ui,
+        &mut t.radius_top,
+        2.0..=30.0,
+        "stem thickness at top",
+        "",
+    );
+    slider(
+        ui,
+        &mut t.wander,
+        0.0..=80.0,
+        "wander",
+        "How far stems bow sideways",
+    );
+    slider(ui, &mut t.wiggle, 0.0..=20.0, "wiggle", "");
+    slider(ui, &mut t.twist_deg, -360.0..=360.0, "twist (°)", "");
+    slider(ui, &mut t.branch_length, 5.0..=80.0, "branch length", "");
+    slider(
+        ui,
+        &mut t.branch_ratio,
+        0.2..=1.0,
+        "branch thickness",
+        "Relative to the stem",
+    );
+    slider(
+        ui,
+        &mut t.rise,
+        -1.0..=1.0,
+        "branch rise",
+        "-1 droops, 0 level, 1 reaches up",
+    );
+    slider(ui, &mut t.curl, 0.0..=2.5, "curl (turns)", "");
+    slider(ui, &mut t.curl_size, 3.0..=30.0, "curl size", "");
+    slider(
+        ui,
+        &mut t.min_radius,
+        1.0..=6.0,
+        "thinnest tip",
+        "Keep 2.5 mm or more so concrete fills it",
+    );
+    slider(
+        ui,
+        &mut t.blend,
+        0.0..=30.0,
+        "blend",
+        "Fillet where parts meet",
+    );
+    slider(
+        ui,
+        &mut t.spread,
+        0.0..=1.0,
+        "spread",
+        "0 = centre, 1 = plate edge",
+    );
+    c |= ui
+        .add(egui::Slider::new(&mut t.stems, 1..=16).text("stems"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut t.branches, 0..=10).text("branches per stem"))
+        .changed();
+    c
+}
+
+fn brutalist_ui(ui: &mut egui::Ui, b: &mut Brutalist) -> bool {
+    let mut c = false;
+    c |= ui
+        .add(egui::Slider::new(&mut b.levels, 0..=8).text("levels"))
+        .changed();
+    c |= ui
+        .add(egui::Slider::new(&mut b.piers, 0..=12).text("piers per level"))
+        .changed();
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        let resp = ui.add(egui::Slider::new(v, r).text(label));
+        c |= if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        }
+        .changed();
+    };
+    slider(ui, &mut b.pier_size, 4.0..=80.0, "pier size", "");
+    slider(
+        ui,
+        &mut b.fins,
+        0.0..=1.0,
+        "fins",
+        "Chance a pier becomes a long wall",
+    );
+    slider(ui, &mut b.slab_thickness, 2.0..=40.0, "slab thickness", "");
+    slider(
+        ui,
+        &mut b.slab_scale,
+        0.3..=1.5,
+        "slab size",
+        "Relative to the plates",
+    );
+    slider(
+        ui,
+        &mut b.shift,
+        0.0..=60.0,
+        "shift",
+        "Random sideways offset per slab (cantilevers)",
+    );
+    slider(
+        ui,
+        &mut b.rotation_step,
+        -45.0..=45.0,
+        "rotation per level (°)",
+        "",
+    );
+    slider(
+        ui,
+        &mut b.rotation_jitter,
+        0.0..=45.0,
+        "rotation jitter (°)",
+        "",
+    );
+    slider(
+        ui,
+        &mut b.core,
+        0.0..=150.0,
+        "core width",
+        "Solid central column; 0 = none",
+    );
+    slider(
+        ui,
+        &mut b.chamfer,
+        0.0..=10.0,
+        "chamfer",
+        "Bevel on every edge",
+    );
+    slider(ui, &mut b.blend, 0.0..=20.0, "blend", "0 = hard joints");
+    c |= ui
+        .add(egui::Slider::new(&mut b.voids, 0..=8).text("voids"))
+        .on_hover_text("Openings punched through")
+        .changed();
+    c
+}
+
+fn weathering_ui(ui: &mut egui::Ui, w: &mut Weathering) -> bool {
+    let mut c = false;
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        let resp = ui.add(egui::Slider::new(v, r).text(label));
+        c |= if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        }
+        .changed();
+    };
+    slider(ui, &mut w.erosion, 0.0..=6.0, "erosion depth", "0 = off");
+    slider(
+        ui,
+        &mut w.erosion_scale,
+        3.0..=60.0,
+        "erosion size",
+        "Small = gritty, large = melted",
+    );
+    slider(ui, &mut w.pitting, 0.0..=5.0, "pit size", "0 = off");
+    slider(ui, &mut w.pit_density, 0.0..=1.0, "pit density", "");
+    slider(ui, &mut w.cracks, 0.0..=8.0, "crack depth", "0 = off");
+    slider(
+        ui,
+        &mut w.crack_width,
+        0.5..=5.0,
+        "crack width",
+        "Below ~1 mm needs a fine export voxel",
+    );
+    slider(ui, &mut w.crack_scale, 10.0..=150.0, "crack spacing", "");
+    c |= ui
+        .checkbox(&mut w.protect_faces, "keep top and bottom faces flat")
+        .changed();
+    if ui.small_button("Preset: aged").clicked() {
+        *w = Weathering {
+            erosion: 1.5,
+            pitting: 1.2,
+            pit_density: 0.25,
+            cracks: 1.5,
+            crack_width: 1.5,
+            ..Default::default()
+        };
+        c = true;
+    }
+    if ui.small_button("Preset: ruin").clicked() {
+        *w = Weathering {
+            erosion: 3.5,
+            erosion_scale: 18.0,
+            pitting: 2.0,
+            pit_density: 0.4,
+            cracks: 3.5,
+            crack_width: 2.0,
+            ..Default::default()
+        };
+        c = true;
+    }
+    if ui.small_button("Off").clicked() {
+        *w = Weathering::default();
+        c = true;
+    }
+    c
 }
 
 fn strands_ui(ui: &mut egui::Ui, s: &mut Strands) -> bool {

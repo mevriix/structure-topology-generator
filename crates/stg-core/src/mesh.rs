@@ -82,6 +82,91 @@ impl Mesh {
         n
     }
 
+    /// Label each vertex with its piece (connected component), 0-based.
+    fn piece_labels(&self) -> (Vec<u32>, usize) {
+        let mut parent: Vec<u32> = (0..self.vertices.len() as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 {
+            while p[x as usize] != x {
+                p[x as usize] = p[p[x as usize] as usize];
+                x = p[x as usize];
+            }
+            x
+        }
+        for t in &self.triangles {
+            let a = find(&mut parent, t[0]);
+            for &v in &t[1..] {
+                let b = find(&mut parent, v);
+                if a != b {
+                    parent[b as usize] = a;
+                }
+            }
+        }
+        let mut label = vec![u32::MAX; self.vertices.len()];
+        let mut root_label = vec![u32::MAX; self.vertices.len()];
+        let mut n = 0;
+        for t in &self.triangles {
+            for &v in t {
+                if label[v as usize] == u32::MAX {
+                    let r = find(&mut parent, v) as usize;
+                    if root_label[r] == u32::MAX {
+                        root_label[r] = n;
+                        n += 1;
+                    }
+                    label[v as usize] = root_label[r];
+                }
+            }
+        }
+        (label, n as usize)
+    }
+
+    /// Number of separate pieces. More than one means the casting would come
+    /// out in several parts (or with a loose chunk floating in the mould).
+    pub fn components(&self) -> usize {
+        self.piece_labels().1
+    }
+
+    /// Delete pieces smaller than `fraction` of the biggest one's volume, such
+    /// as crumbs that weathering cracks cut loose. Returns how many went.
+    pub fn remove_crumbs(&mut self, fraction: f32) -> usize {
+        let (label, n) = self.piece_labels();
+        if n <= 1 {
+            return 0;
+        }
+        let mut vol = vec![0.0f64; n];
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.vertices[i as usize].as_dvec3());
+            vol[label[t[0] as usize] as usize] += a.dot(b.cross(c)) / 6.0;
+        }
+        let biggest = vol.iter().cloned().fold(0.0, f64::max);
+        let keep: Vec<bool> = vol
+            .iter()
+            .map(|&v| v >= biggest * fraction as f64)
+            .collect();
+        let removed = keep.iter().filter(|k| !**k).count();
+        if removed == 0 {
+            return 0;
+        }
+        // Rebuild with only the kept pieces, renumbering vertices.
+        let mut remap = vec![u32::MAX; self.vertices.len()];
+        let mut vertices = Vec::with_capacity(self.vertices.len());
+        let mut triangles = Vec::with_capacity(self.triangles.len());
+        for t in &self.triangles {
+            if !keep[label[t[0] as usize] as usize] {
+                continue;
+            }
+            triangles.push(t.map(|i| {
+                if remap[i as usize] == u32::MAX {
+                    remap[i as usize] = vertices.len() as u32;
+                    vertices.push(self.vertices[i as usize]);
+                }
+                remap[i as usize]
+            }));
+        }
+        self.vertices = vertices;
+        self.triangles = triangles;
+        removed
+    }
+
     /// Translate so the lowest point sits at Z = 0.
     pub fn drop_to_bed(&mut self) {
         let min_z = self.bounds().min.z;
@@ -99,6 +184,9 @@ pub struct MeshSettings {
     /// Cap on total grid points (4 bytes each), to bound memory and time.
     /// The voxel size grows if the shape would need more.
     pub max_points: usize,
+    /// Place vertices with dual contouring so hard edges and corners stay
+    /// sharp instead of being rounded by about a voxel.
+    pub sharp: bool,
 }
 
 impl Default for MeshSettings {
@@ -107,6 +195,7 @@ impl Default for MeshSettings {
         Self {
             voxel: 1.0,
             max_points: 64_000_000,
+            sharp: true,
         }
     }
 }
@@ -130,7 +219,12 @@ pub fn mesh_sdf(shape: &Node, settings: MeshSettings) -> MeshOutput {
     while points(voxel) > settings.max_points as f64 {
         voxel *= 1.05;
     }
+    // Nudge the grid off round numbers so flat faces at whole millimetres
+    // (plate tops, slab faces) never land exactly on grid points, where a
+    // distance of exactly zero makes contacts between parts ambiguous.
+    let nudge = Vec3::new(0.137, 0.291, 0.173) * voxel;
     let bounds = raw.expand(2.0 * voxel);
+    let bounds = Aabb::new(bounds.min - nudge, bounds.max);
     let dims = ((bounds.size() / voxel).ceil().as_uvec3() + 1)
         .to_array()
         .map(|d| d as usize);
@@ -141,7 +235,7 @@ pub fn mesh_sdf(shape: &Node, settings: MeshSettings) -> MeshOutput {
     };
     let values = sample(shape, &grid);
     MeshOutput {
-        mesh: surface_nets(&grid, &values),
+        mesh: surface_nets(&grid, &values, settings.sharp.then_some(shape)),
         voxel,
     }
 }
@@ -184,7 +278,7 @@ fn sample(shape: &Node, g: &Grid) -> Vec<f32> {
                             (z0 + z1 - 1) as f32,
                         ) * 0.5
                             * g.voxel;
-                    let d = shape.eval(centre);
+                    let d = shape.bound_eval(centre);
                     let far = d.abs() > half_diag + 1.5 * g.voxel;
                     for z in z0..z1 {
                         for y in by..y1 {
@@ -225,7 +319,7 @@ const EDGES: [[usize; 2]; 12] = [
     [3, 7], // along z
 ];
 
-fn surface_nets(g: &Grid, v: &[f32]) -> Mesh {
+fn surface_nets(g: &Grid, v: &[f32], sharp: Option<&Node>) -> Mesh {
     let [nx, ny, nz] = g.dims;
     let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
     let cell = |x: usize, y: usize, z: usize| x + cx * (y + cy * z);
@@ -242,18 +336,25 @@ fn surface_nets(g: &Grid, v: &[f32]) -> Mesh {
                     if inside == 0 || inside == 8 {
                         continue;
                     }
-                    let (mut sum, mut n) = (Vec3::ZERO, 0.0);
+                    let mut crossings = [Vec3::ZERO; 12];
+                    let mut n = 0;
                     for [a, b] in EDGES {
                         if (c[a] < 0.0) != (c[b] < 0.0) {
                             let t = c[a] / (c[a] - c[b]);
                             let pa = Vec3::from_array(CORNERS[a].map(|u| u as f32));
                             let pb = Vec3::from_array(CORNERS[b].map(|u| u as f32));
-                            sum += pa.lerp(pb, t);
-                            n += 1.0;
+                            crossings[n] = pa.lerp(pb, t);
+                            n += 1;
                         }
                     }
-                    let local = sum / n;
-                    out.push((cell(x, y, z), g.point(x, y, z) + local * g.voxel));
+                    let crossings = &crossings[..n];
+                    let mass = crossings.iter().sum::<Vec3>() / n as f32;
+                    let origin = g.point(x, y, z);
+                    let local = match sharp {
+                        Some(shape) => dual_contour(shape, origin, g.voxel, crossings, mass),
+                        None => mass,
+                    };
+                    out.push((cell(x, y, z), origin + local * g.voxel));
                 }
             }
             out
@@ -358,6 +459,87 @@ fn surface_nets(g: &Grid, v: &[f32]) -> Mesh {
     }
 }
 
+/// Dual contouring: put the vertex where the planes through each edge
+/// crossing (with the surface normal there) best meet, so corners and edges
+/// are reproduced. Works in cell-local units (0..1); falls back towards the
+/// mass point along directions the planes don't pin down.
+fn dual_contour(shape: &Node, origin: Vec3, voxel: f32, crossings: &[Vec3], mass: Vec3) -> Vec3 {
+    let h = voxel * 0.1;
+    let mut ata = [[0.0f32; 3]; 3];
+    let mut atb = Vec3::ZERO;
+    for &c in crossings {
+        let p = origin + c * voxel;
+        // Tetrahedral finite-difference gradient: 4 evaluations.
+        let k = [
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+        ];
+        let grad: Vec3 = k.iter().map(|&d| d * shape.eval(p + d * h)).sum();
+        let Some(n) = grad.try_normalize() else {
+            continue;
+        };
+        let na = n.to_array();
+        for i in 0..3 {
+            for j in 0..3 {
+                ata[i][j] += na[i] * na[j];
+            }
+        }
+        atb += n * n.dot(c - mass);
+    }
+    // Solve ata · x = atb with a truncated pseudo-inverse.
+    let (vals, vecs) = sym_eigen(ata);
+    let max = vals.iter().cloned().fold(0.0f32, f32::max);
+    let mut x = Vec3::ZERO;
+    for i in 0..3 {
+        if vals[i] > 0.1 * max.max(1e-6) {
+            let v = vecs[i];
+            x += v * (v.dot(atb) / vals[i]);
+        }
+    }
+    (mass + x).clamp(Vec3::ZERO, Vec3::ONE)
+}
+
+/// Eigen-decomposition of a symmetric 3×3 matrix by Jacobi rotations.
+#[allow(clippy::needless_range_loop)]
+fn sym_eigen(mut a: [[f32; 3]; 3]) -> ([f32; 3], [Vec3; 3]) {
+    let mut v = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..12 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        if off < 1e-9 {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-12 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in v.iter_mut() {
+                let (vp, vq) = (row[p], row[q]);
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    let col = |i: usize| Vec3::new(v[0][i], v[1][i], v[2][i]);
+    ([a[0][0], a[1][1], a[2][2]], [col(0), col(1), col(2)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +594,98 @@ mod tests {
     }
 
     #[test]
+    fn counts_separate_pieces() {
+        let two = Node::union(vec![
+            Node::Sphere {
+                center: Vec3::ZERO,
+                radius: 5.0,
+            },
+            Node::Sphere {
+                center: Vec3::X * 20.0,
+                radius: 5.0,
+            },
+        ]);
+        let m = mesh_sdf(&two, MeshSettings::default()).mesh;
+        assert_eq!(m.components(), 2);
+        assert_eq!(sphere_mesh(1.0).components(), 1);
+    }
+
+    #[test]
+    fn crumbs_are_removed() {
+        let big_and_crumb = Node::union(vec![
+            Node::Sphere {
+                center: Vec3::ZERO,
+                radius: 10.0,
+            },
+            Node::Sphere {
+                center: Vec3::X * 20.0,
+                radius: 1.5,
+            },
+        ]);
+        let mut m = mesh_sdf(
+            &big_and_crumb,
+            MeshSettings {
+                voxel: 0.5,
+                ..Default::default()
+            },
+        )
+        .mesh;
+        assert_eq!(m.components(), 2);
+        assert_eq!(m.remove_crumbs(0.01), 1);
+        assert_eq!(m.components(), 1);
+        assert!(m.is_watertight());
+        assert!(m.vertices.iter().all(|v| v.x < 12.0));
+    }
+
+    #[test]
+    fn eigen_reconstructs_matrix() {
+        let m = [[4.0, 1.0, 0.5], [1.0, 3.0, 0.2], [0.5, 0.2, 1.0]];
+        let (vals, vecs) = sym_eigen(m);
+        for i in 0..3 {
+            let mv = Vec3::new(
+                m[0][0] * vecs[i].x + m[0][1] * vecs[i].y + m[0][2] * vecs[i].z,
+                m[1][0] * vecs[i].x + m[1][1] * vecs[i].y + m[1][2] * vecs[i].z,
+                m[2][0] * vecs[i].x + m[2][1] * vecs[i].y + m[2][2] * vecs[i].z,
+            );
+            assert!((mv - vecs[i] * vals[i]).length() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn sharp_mode_keeps_cube_corners() {
+        let cube = Node::Cuboid {
+            center: Vec3::new(0.3, 0.2, 0.1),
+            half: Vec3::splat(10.0),
+            rotation: 0.3,
+            chamfer: 0.0,
+        };
+        let corner_reach = |sharp| {
+            let m = mesh_sdf(
+                &cube,
+                MeshSettings {
+                    voxel: 1.0,
+                    sharp,
+                    ..Default::default()
+                },
+            )
+            .mesh;
+            assert!(m.is_watertight());
+            let c = Vec3::new(0.3, 0.2, 0.1);
+            m.vertices
+                .iter()
+                .map(|v| (*v - c).length())
+                .fold(0.0, f32::max)
+        };
+        let true_corner = 10.0 * 3f32.sqrt();
+        let (soft, sharp) = (corner_reach(false), corner_reach(true));
+        assert!(
+            true_corner - sharp < 0.15,
+            "sharp reaches {sharp} of {true_corner}"
+        );
+        assert!(sharp > soft + 0.1, "soft {soft} sharp {sharp}");
+    }
+
+    #[test]
     fn grid_cap_coarsens_voxel() {
         let s = Node::Sphere {
             center: Vec3::ZERO,
@@ -422,6 +696,7 @@ mod tests {
             MeshSettings {
                 voxel: 0.1,
                 max_points: 64 * 64 * 64,
+                sharp: false,
             },
         );
         assert!(out.voxel > 3.0);
