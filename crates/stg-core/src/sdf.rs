@@ -6,7 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::mould::MouldField;
+use crate::lattice::{Sheet, Struts};
 use crate::section::Profile;
 use crate::weathering::WeatherField;
 
@@ -98,22 +98,14 @@ pub enum Node {
         rotation: f32,
         chamfer: f32,
     },
+    /// A network of round bars (see [`crate::lattice`]).
+    Struts(Box<Struts>),
+    /// A thickened periodic surface (see [`crate::lattice`]).
+    Sheet(Box<Sheet>),
     /// Weathering applied to `base` (only ever removes material).
     Weather {
         base: Box<Node>,
         field: Box<WeatherField>,
-    },
-    /// A mould around `base` (see [`crate::mould`]).
-    Mould {
-        base: Box<Node>,
-        field: Box<MouldField>,
-    },
-    /// `base` turned upside down (rotated 180° about the X axis, which keeps
-    /// it the right way round, unlike a mirror) and lifted so its old
-    /// `height` sits at Z = 0.
-    TurnOver {
-        base: Box<Node>,
-        height: f32,
     },
     /// Infinite slab between two heights; used to trim parts flat.
     ZRange {
@@ -218,9 +210,9 @@ impl Node {
                 }
                 d
             }
+            Node::Struts(s) => s.eval(p),
+            Node::Sheet(s) => s.eval(p),
             Node::Weather { base, field } => field.apply(base.eval(p), p),
-            Node::Mould { base, field } => field.apply(base.eval(p), p),
-            Node::TurnOver { base, height } => base.eval(turn(p, *height)),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
                 let mut d = f32::INFINITY;
@@ -254,15 +246,13 @@ impl Node {
     /// empty space: both change no faster than distance does, and the true
     /// value lies between them. They equal `eval` except around weathering,
     /// whose noise changes quickly but only within `max_depth` under the
-    /// surface, and anything built on top of it.
+    /// surface, lattice sheets, and anything built on top of them.
     pub fn bound_range(&self, p: Vec3) -> (f32, f32) {
         match self {
             Node::Weather { base, field } => {
                 let (lo, hi) = base.bound_range(p);
                 (lo, hi + field.range_pad())
             }
-            Node::Mould { base, field } => field.apply_range(base.bound_range(p), p),
-            Node::TurnOver { base, height } => base.bound_range(turn(p, *height)),
             Node::Intersect { a, b } => {
                 let (a, b) = (a.bound_range(p), b.bound_range(p));
                 (a.0.max(b.0), a.1.max(b.1))
@@ -270,6 +260,21 @@ impl Node {
             Node::Subtract { base, cut } => {
                 let (b, c) = (base.bound_range(p), cut.bound_range(p));
                 (b.0.max(-c.1), b.1.max(-c.0))
+            }
+            Node::Sheet(s) => s.range(p),
+            Node::SmoothUnion {
+                children,
+                bounds,
+                k,
+            } => {
+                let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
+                for (c, b) in children.iter().zip(bounds) {
+                    if b.distance(p) < hi + k {
+                        let r = c.bound_range(p);
+                        (lo, hi) = (smin(lo, r.0, *k), smin(hi, r.1, *k));
+                    }
+                }
+                (lo, hi)
             }
             _ => {
                 let d = self.eval(p);
@@ -307,16 +312,9 @@ impl Node {
                     *center + Vec3::new(r, r, half.z),
                 )
             }
+            Node::Struts(s) => s.bounds(),
+            Node::Sheet(s) => s.bounds(),
             Node::Weather { base, .. } => base.bounds(),
-            Node::Mould { base, field } => {
-                let b = base.bounds().expand(field.reach());
-                Aabb::new(Vec3::new(b.min.x, b.min.y, b.min.z.max(0.0)), b.max)
-            }
-            Node::TurnOver { base, height } => {
-                let b = base.bounds();
-                let (a, c) = (turn(b.min, *height), turn(b.max, *height));
-                Aabb::new(a.min(c), a.max(c))
-            }
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))
             }
@@ -335,11 +333,6 @@ impl Node {
             }
         }
     }
-}
-
-/// Rotate 180° about X and lift by `height`; its own inverse.
-fn turn(p: Vec3, height: f32) -> Vec3 {
-    Vec3::new(p.x, -p.y, height - p.z)
 }
 
 pub fn rotate2(v: Vec2, angle: f32) -> Vec2 {

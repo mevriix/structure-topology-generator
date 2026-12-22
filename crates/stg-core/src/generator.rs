@@ -2,8 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::mesh::{Mesh, MeshSettings, mesh_sdf, solid_volume};
-use crate::mould::Mould;
+use crate::lattice::lattice;
+pub use crate::lattice::{Lattice, Pattern};
+use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
 use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
 use crate::sdf::{Aabb, Node};
@@ -24,8 +25,6 @@ pub struct Params {
     pub style: Style,
     /// Optional erosion, pitting and cracks on top of the style.
     pub weathering: Weathering,
-    /// Output a break-away mould around the shape instead of the shape.
-    pub mould: Mould,
     /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
     /// look the same either way.
     pub sharp_edges: bool,
@@ -62,7 +61,6 @@ impl Default for Params {
             },
             style: Style::default(),
             weathering: Weathering::default(),
-            mould: Mould::default(),
             sharp_edges: true,
             resolution: 1.0,
             printer: Printer::default(),
@@ -80,6 +78,8 @@ pub enum Style {
     Tendrils(Tendrils),
     /// Stacked slabs on piers and fins, hard edges.
     Brutalist(Brutalist),
+    /// Repeating cells of bars or curved sheets.
+    Lattice(Lattice),
 }
 
 impl Style {
@@ -88,6 +88,7 @@ impl Style {
             Style::Strands(_) => "Strands",
             Style::Tendrils(_) => "Tendrils",
             Style::Brutalist(_) => "Brutalist",
+            Style::Lattice(_) => "Lattice",
         }
     }
 }
@@ -115,7 +116,6 @@ impl Params {
                 return Err(format!("{name} plate must have a positive size"));
             }
         }
-        self.mould.validate()?;
         if !(0.1..=20.0).contains(&self.resolution) {
             return Err("resolution must be between 0.1 and 20 mm".into());
         }
@@ -141,29 +141,12 @@ impl Params {
                     return Err("brutalist sizes must be positive".into());
                 }
             }
+            Style::Lattice(l) => l.validate(self)?,
         }
         Ok(())
     }
 
-    /// What gets meshed: the shape, or its mould when that's enabled.
-    pub fn build_output(&self) -> Result<Node, String> {
-        let shape = self.build()?;
-        if !self.mould.enabled {
-            return Ok(shape);
-        }
-        let field = self.mould.field(&self.bottom);
-        let mould = Node::Mould {
-            base: Box::new(shape),
-            field: Box::new(field),
-        };
-        // Turn it over: top plate's face on the bed, opening facing up.
-        Ok(Node::TurnOver {
-            base: Box::new(mould),
-            height: self.height + self.mould.wall,
-        })
-    }
-
-    /// Build the signed distance field of the shape (never the mould).
+    /// Build the signed distance field of the shape.
     pub fn build(&self) -> Result<Node, String> {
         self.validate()?;
         let mut rng = Rng::new(self.seed);
@@ -188,6 +171,9 @@ impl Params {
                     form = Node::subtract(form, Node::union(voids));
                 }
                 Node::smooth_union(vec![bottom, top, form], b.blend)
+            }
+            Style::Lattice(l) => {
+                Node::smooth_union(vec![bottom, top, lattice(self, l, &mut rng)], l.blend)
             }
         };
         let shape = if self.weathering.is_active() {
@@ -234,10 +220,8 @@ pub struct Generated {
 pub struct Stats {
     pub bounds: Aabb,
     pub triangles: usize,
-    /// Volume of what was meshed (the shape, or the mould's plastic), cm³.
+    /// Volume of the shape, cm³: the concrete needed to cast it.
     pub volume_cm3: f32,
-    /// Concrete needed to fill the shape, cm³.
-    pub concrete_cm3: f32,
     /// Edges where the mesh isn't cleanly closed (0 is perfect). A handful
     /// of pinch points is normal for very close strands; slicers fix them.
     pub bad_edges: usize,
@@ -251,24 +235,17 @@ pub struct Stats {
 }
 
 pub fn generate(params: &Params) -> Result<Generated, String> {
-    let shape = params.build_output()?;
-    // A wall thinner than about two voxels can't be captured by the grid and
-    // comes out full of holes, so moulds force a finer voxel.
-    let voxel = if params.mould.enabled {
-        params.resolution.min(params.mould.wall * 0.45)
-    } else {
-        params.resolution
-    };
+    let shape = params.build()?;
     let out = mesh_sdf(
         &shape,
         MeshSettings {
-            voxel,
+            voxel: params.resolution,
             sharp: params.sharp_edges,
             ..Default::default()
         },
     );
     let mut mesh = out.mesh;
-    // Weathering can cut off tiny loose crumbs; they'd be debris in a mould.
+    // Weathering can cut off tiny loose crumbs.
     let crumbs = mesh.remove_crumbs(0.01);
     mesh.drop_to_bed();
     let bounds = mesh.bounds();
@@ -276,11 +253,6 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         bounds,
         triangles: mesh.triangles.len(),
         volume_cm3: mesh.volume() / 1000.0,
-        concrete_cm3: if params.mould.enabled {
-            solid_volume(&params.build()?, params.resolution.max(1.5)) / 1000.0
-        } else {
-            mesh.volume() / 1000.0
-        },
         bad_edges: mesh.bad_edges(),
         pieces: mesh.components(),
         crumbs_removed: crumbs,
@@ -377,6 +349,7 @@ mod tests {
             Style::Strands(Strands::default()),
             Style::Tendrils(Tendrils::default()),
             Style::Brutalist(Brutalist::default()),
+            Style::Lattice(Lattice::default()),
         ];
         for style in styles {
             let name = style.name();
@@ -422,56 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn mould_wraps_the_shape_and_opens_upward() {
-        let shape = generate(&quick()).unwrap().stats;
-        let mut p = quick();
-        p.mould.enabled = true;
-        let m = generate(&p).unwrap();
-        let s = m.stats;
-        assert_eq!(s.pieces, 1);
-        // Grooves meeting the wall at grazing angles leave a few pinches;
-        // slicers repair those, but there shouldn't be many.
-        assert!(s.bad_edges * 500 < s.triangles, "{} bad edges", s.bad_edges);
-        // Taller by one wall (closed end), wider by wall + rim.
-        assert!(
-            (s.bounds.size().z - (p.height + p.mould.wall)).abs() < 1.0,
-            "{}",
-            s.bounds.size().z
-        );
-        assert!(s.bounds.size().x > shape.bounds.size().x + 2.0 * p.mould.wall);
-        // Thin shell: far less plastic than concrete, which matches the shape.
-        assert!(
-            s.volume_cm3 < shape.volume_cm3 * 0.5,
-            "plastic {} concrete {}",
-            s.volume_cm3,
-            shape.volume_cm3
-        );
-        assert!((s.concrete_cm3 - shape.volume_cm3).abs() / shape.volume_cm3 < 0.03);
-        // Open at the top: the middle of the top face is empty, the bottom closed.
-        let node = p.build_output().unwrap();
-        let top = node.bounds().max.z;
-        assert!(node.eval(glam::Vec3::new(0.0, 0.0, top - 1.0)) > 0.0);
-        assert!(node.eval(glam::Vec3::new(0.0, 0.0, p.mould.wall * 0.5)) < 0.0);
-    }
-
-    #[test]
-    fn weathered_mould_is_sealed() {
-        let mut p = quick();
-        p.resolution = 1.5;
-        p.style = Style::Brutalist(Brutalist::default());
-        p.weathering = Weathering {
-            erosion: 2.0,
-            pitting: 1.5,
-            pit_density: 0.4,
-            cracks: 2.0,
-            ..Default::default()
-        };
-        p.mould.enabled = true;
-        let s = generate(&p).unwrap().stats;
-        assert_eq!(s.pieces, 1);
-    }
-
-    #[test]
     fn params_round_trip_through_toml() {
         let p = Params::default();
         let text = toml::to_string(&p).unwrap();
@@ -481,5 +404,8 @@ mod tests {
         let partial: Params = toml::from_str("seed = 9\nheight = 100.0").unwrap();
         assert_eq!(partial.seed, 9);
         assert_eq!(partial.style, Style::default());
+        // Settings saved when there was a mould option still load.
+        let old: Params = toml::from_str("seed = 9\n[mould]\nenabled = true").unwrap();
+        assert_eq!(old.seed, 9);
     }
 }

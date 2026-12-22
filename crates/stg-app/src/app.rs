@@ -8,8 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Brutalist, Stats, Strands, Style, Tendrils};
-use stg_core::mould::Mould;
+use stg_core::generator::{Brutalist, Lattice, Pattern, Stats, Strands, Style, Tendrils};
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
 
@@ -314,11 +313,6 @@ impl App {
                     .show(ui, |ui| {
                         changed |= style_ui(ui, &mut p.style);
                     });
-                egui::CollapsingHeader::new("Mould")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        changed |= mould_ui(ui, &mut p.mould);
-                    });
                 egui::CollapsingHeader::new("Weathering")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -378,13 +372,9 @@ impl App {
                 ui.separator();
                 ui.label(format!(
                     "{:.0} cm³ concrete ({:.1} kg)",
-                    s.concrete_cm3,
-                    s.concrete_cm3 * 2.4 / 1000.0
+                    s.volume_cm3,
+                    s.volume_cm3 * 2.4 / 1000.0
                 ));
-                if self.shown.as_ref().is_some_and(|p| p.mould.enabled) {
-                    ui.separator();
-                    ui.label(format!("mould ≈ {:.0} g PLA", s.volume_cm3 * 1.24));
-                }
                 ui.separator();
                 if s.fit.fits {
                     ui.colored_label(
@@ -664,6 +654,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
                 Style::Strands(Strands::default()),
                 Style::Tendrils(Tendrils::default()),
                 Style::Brutalist(Brutalist::default()),
+                Style::Lattice(Lattice::default()),
             ];
             for o in options {
                 let name = o.name();
@@ -677,6 +668,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
         Style::Strands(s) => strands_ui(ui, s),
         Style::Tendrils(t) => tendrils_ui(ui, t),
         Style::Brutalist(b) => brutalist_ui(ui, b),
+        Style::Lattice(l) => lattice_ui(ui, l),
     };
     changed
 }
@@ -846,53 +838,90 @@ fn brutalist_ui(ui: &mut egui::Ui, b: &mut Brutalist) -> bool {
     c
 }
 
-fn mould_ui(ui: &mut egui::Ui, m: &mut Mould) -> bool {
-    let mut c = ui
-        .checkbox(&mut m.enabled, RichText::new("Show and export the mould").strong())
-        .on_hover_text("A thin break-away shell, open at the bottom plate's underside, turned over for printing")
-        .changed();
-    ui.add_enabled_ui(m.enabled, |ui| {
-        let mut slider = |ui: &mut egui::Ui,
-                          v: &mut f32,
-                          r: std::ops::RangeInclusive<f32>,
-                          label: &str,
-                          tip: &str| {
-            let resp = ui.add(egui::Slider::new(v, r).text(label));
-            c |= if tip.is_empty() {
-                resp
-            } else {
-                resp.on_hover_text(tip)
+fn lattice_ui(ui: &mut egui::Ui, l: &mut Lattice) -> bool {
+    let mut c = false;
+    egui::ComboBox::from_id_salt("lattice-pattern")
+        .selected_text(l.pattern.name())
+        .show_ui(ui, |ui| {
+            for p in Pattern::ALL {
+                let tip = match p {
+                    Pattern::Cross => "An X through every cell; lets air out when casting",
+                    Pattern::Diamond => "Open and airy, four bars per joint",
+                    Pattern::Octet => "Triangles everywhere: stiffest and densest",
+                    Pattern::Cubic => "Upright posts and level beams",
+                    Pattern::Gyroid => "One smooth, continuously curving sheet",
+                    Pattern::Schwarz => "Rounded chambers joined by round openings",
+                };
+                let resp = ui
+                    .selectable_label(l.pattern == p, p.name())
+                    .on_hover_text(tip);
+                if resp.clicked() && l.pattern != p {
+                    // Patterns differ a lot in how busy a cell is, so
+                    // start each at a size that suits it.
+                    l.pattern = p;
+                    (l.cell, l.cell_height) = p.suggested_cell();
+                    c = true;
+                }
             }
-            .changed();
-        };
-        slider(
-            ui,
-            &mut m.wall,
-            0.8..=4.0,
-            "wall (mm)",
-            "1.6 mm = four 0.4 mm perimeters",
-        );
-        slider(
-            ui,
-            &mut m.rim,
-            0.0..=20.0,
-            "rim (mm)",
-            "Stiffening lip around the opening; 0 = none",
-        );
-        slider(ui, &mut m.rim_thickness, 1.0..=10.0, "rim thickness", "");
-        slider(
-            ui,
-            &mut m.score_depth,
-            0.0..=0.8,
-            "score depth",
-            "Fraction of the wall the grooves cut",
-        );
-        slider(ui, &mut m.score_width, 1.0..=4.0, "score width", "");
-        c |= ui
-            .add(egui::Slider::new(&mut m.score_lines, 0..=6).text("score lines"))
-            .on_hover_text("Grooves on the outside that make the shell easier to break off")
-            .changed();
-    });
+        });
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        let resp = ui.add(egui::Slider::new(v, r).text(label));
+        c |= if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        }
+        .changed();
+    };
+    slider(ui, &mut l.cell, 12.0..=100.0, "cell width", "");
+    slider(
+        ui,
+        &mut l.cell_height,
+        12.0..=120.0,
+        "cell height",
+        "Taller than wide makes steeper bars, which print and fill better",
+    );
+    let tip = "Bar diameter or sheet thickness; keep 6 mm or more so concrete fills it";
+    slider(
+        ui,
+        &mut l.thickness_bottom,
+        2.0..=30.0,
+        "thickness at bottom",
+        tip,
+    );
+    slider(
+        ui,
+        &mut l.thickness_top,
+        2.0..=30.0,
+        "thickness at top",
+        tip,
+    );
+    slider(
+        ui,
+        &mut l.irregularity,
+        0.0..=1.0,
+        "irregularity",
+        "0 = perfectly regular; the seed changes how cells are distorted",
+    );
+    slider(
+        ui,
+        &mut l.waist,
+        -0.5..=0.7,
+        "waist",
+        "Narrows the middle; negative bulges it out",
+    );
+    slider(ui, &mut l.twist_deg, -180.0..=180.0, "twist (°)", "");
+    slider(
+        ui,
+        &mut l.blend,
+        0.0..=15.0,
+        "blend",
+        "Fillet where parts meet",
+    );
     c
 }
 
