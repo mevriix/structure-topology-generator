@@ -9,6 +9,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
 use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Stats, Strands, Style};
+use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
 
@@ -300,13 +301,14 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let p = &mut self.s.params;
-                egui::CollapsingHeader::new("Overall")
+                egui::CollapsingHeader::new("Plate positions")
                     .default_open(true)
                     .show(ui, |ui| {
-                        changed |= ui
-                            .add(egui::Slider::new(&mut p.height, 30.0..=256.0).text("height (mm)"))
-                            .changed();
+                        changed |= positions_ui(ui, p);
                     });
+                // Thicker plates grow outwards, so the form between them
+                // keeps its height.
+                let gap = p.gap();
                 egui::CollapsingHeader::new("Bottom plate")
                     .default_open(true)
                     .show(ui, |ui| {
@@ -321,6 +323,9 @@ impl App {
                             changed = true;
                         }
                     });
+                if p.gap() != gap {
+                    p.set_gap(gap);
+                }
                 egui::CollapsingHeader::new("Form")
                     .default_open(true)
                     .show(ui, |ui| {
@@ -566,6 +571,76 @@ fn random_seed() -> u64 {
     stg_core::rng::Rng::new(t).next_u64() % 1_000_000
 }
 
+/// Where the plates sit relative to each other.
+fn positions_ui(ui: &mut egui::Ui, p: &mut Params) -> bool {
+    let mut changed = false;
+    let mut gap = p.gap();
+    if ui
+        .add(egui::Slider::new(&mut gap, 10.0..=240.0).text("distance apart (mm)"))
+        .on_hover_text("Between the facing sides of the plates, at the middle of the top one")
+        .changed()
+    {
+        p.set_gap(gap);
+        changed = true;
+    }
+
+    ui.add_space(4.0);
+    ui.label("Move top plate");
+    // Only the difference matters, so slide the top plate against the bottom.
+    for (axis, label, tip) in [
+        (0, "left / right (mm)", "Positive moves it right"),
+        (1, "front / back (mm)", "Positive moves it back"),
+    ] {
+        let mut shift = p.top.offset[axis] - p.bottom.offset[axis];
+        if ui
+            .add(egui::Slider::new(&mut shift, -120.0..=120.0).text(label))
+            .on_hover_text(tip)
+            .changed()
+        {
+            p.top.offset[axis] = p.bottom.offset[axis] + shift;
+            changed = true;
+        }
+    }
+
+    ui.add_space(4.0);
+    ui.label("Tilt top plate");
+    for (axis, label, tip) in [
+        (
+            0,
+            "front / back (°)",
+            "Positive raises the back edge, so the top faces forwards",
+        ),
+        (
+            1,
+            "left / right (°)",
+            "Positive raises the left edge, so the top faces right",
+        ),
+    ] {
+        if ui
+            .add(egui::Slider::new(&mut p.top_tilt_deg[axis], -45.0..=45.0).text(label))
+            .on_hover_text(tip)
+            .changed()
+        {
+            // Both sliders at full would lean too far.
+            let other = p.top_tilt_deg[1 - axis];
+            let most = (MAX_TILT_DEG.powi(2) - other * other).max(0.0).sqrt();
+            let most = most.floor();
+            p.top_tilt_deg[axis] = p.top_tilt_deg[axis].clamp(-most, most);
+            changed = true;
+        }
+    }
+    if ui
+        .small_button("Centre and level")
+        .on_hover_text("Put the top plate straight above the bottom one, level")
+        .clicked()
+    {
+        p.top.offset = p.bottom.offset;
+        p.top_tilt_deg = [0.0, 0.0];
+        changed = true;
+    }
+    changed
+}
+
 fn section_ui(ui: &mut egui::Ui, id: &str, s: &mut Section) -> bool {
     let mut changed = false;
     let kind = match s.profile {
@@ -638,25 +713,6 @@ fn section_ui(ui: &mut egui::Ui, id: &str, s: &mut Section) -> bool {
     changed |= ui
         .add(egui::Slider::new(&mut s.rotation_deg, -180.0..=180.0).text("rotation (°)"))
         .changed();
-    ui.horizontal(|ui| {
-        ui.label("offset");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.offset[0])
-                    .speed(0.5)
-                    .prefix("x ")
-                    .suffix(" mm"),
-            )
-            .changed();
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.offset[1])
-                    .speed(0.5)
-                    .prefix("y ")
-                    .suffix(" mm"),
-            )
-            .changed();
-    });
     changed
 }
 

@@ -1,0 +1,21 @@
+# A speaker stand whose top leans back and sits forward of the base.
+# The top plate moves with `offset` and leans with `top_tilt_deg`; the form
+# follows it.
+seed = 5
+height = 136.0
+# About X (positive raises the back edge), then about Y (positive raises the
+# left edge), in degrees.
+top_tilt_deg = [-14.0, 0.0]
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 10.0 }
+
+[top]
+thickness = 8.0
+offset = [0.0, -20.0]
+profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 6.0 }
+
+[style]
+kind = "sculpture"
+shape = "sinew"

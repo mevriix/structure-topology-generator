@@ -1,10 +1,12 @@
 //! Turns [`Params`] into a shape: two fixed plates plus a seeded form between them.
 
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
+use crate::pose::{self, Pose};
 use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
 use crate::sculpture::sculpture;
@@ -20,8 +22,13 @@ use crate::weathering::Weathering;
 #[serde(default)]
 pub struct Params {
     pub seed: u64,
-    /// Overall height from the underside of the bottom plate to the top of the top plate, mm.
+    /// Height from the underside of the bottom plate to the top of the top
+    /// plate, mm. With a tilted top plate, measured before tilting (it turns
+    /// about the centre of its underside). See also [`Params::gap`].
     pub height: f32,
+    /// Tilt of the top plate about the X and Y axes, degrees. Positive X
+    /// raises the back (+Y) edge; positive Y raises the left (-X) edge.
+    pub top_tilt_deg: [f32; 2],
     pub bottom: Section,
     pub top: Section,
     pub style: Style,
@@ -41,6 +48,7 @@ impl Default for Params {
         Self {
             seed: 1,
             height: 120.0,
+            top_tilt_deg: [0.0, 0.0],
             bottom: Section {
                 profile: Profile::Rect {
                     width: 150.0,
@@ -93,6 +101,12 @@ impl Style {
             Style::Sculpture(_) => "Sculpted",
         }
     }
+
+    /// Built around one upright axis, so it can't lean across to an offset
+    /// top plate by itself.
+    fn is_upright(&self) -> bool {
+        matches!(self, Style::Sculpture(s) if s.shape.is_upright())
+    }
 }
 
 impl Default for Style {
@@ -102,9 +116,29 @@ impl Default for Style {
 }
 
 impl Params {
+    /// Distance between the facing sides of the plates (at the centre of the
+    /// top plate, if it's tilted), mm.
+    pub fn gap(&self) -> f32 {
+        self.height - self.bottom.thickness - self.top.thickness
+    }
+
+    /// Set the distance between the plates, keeping their thicknesses.
+    pub fn set_gap(&mut self, gap: f32) {
+        self.height = gap + self.bottom.thickness + self.top.thickness;
+    }
+
+    pub fn is_tilted(&self) -> bool {
+        self.top_tilt_deg != [0.0, 0.0]
+    }
+
+    /// The turn that takes a level top plate to its tilted position.
+    pub fn top_turn(&self) -> Quat {
+        let [x, y] = self.top_tilt_deg.map(f32::to_radians);
+        Quat::from_scaled_axis(Vec3::new(x, y, 0.0))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        let gap = self.height - self.bottom.thickness - self.top.thickness;
-        if gap <= 0.0 {
+        if self.gap() <= 0.0 {
             return Err(format!(
                 "height {} mm leaves no room between the plates",
                 self.height
@@ -121,6 +155,7 @@ impl Params {
         if !(0.1..=20.0).contains(&self.resolution) {
             return Err("resolution must be between 0.1 and 20 mm".into());
         }
+        pose::validate(self)?;
         match &self.style {
             Style::Strands(s) => {
                 if s.count == 0 || s.segments == 0 {
@@ -144,6 +179,22 @@ impl Params {
     /// Build the signed distance field of the shape.
     pub fn build(&self) -> Result<Node, String> {
         self.validate()?;
+        let mut level = self.clone();
+        let mut slide = Vec2::ZERO;
+        if self.style.is_upright() {
+            slide = self.top.offset() - self.bottom.offset();
+            level.top.offset = self.bottom.offset;
+        }
+        let shape = level.build_level();
+        Ok(if self.is_tilted() || slide != Vec2::ZERO {
+            Node::Pose(Box::new(Pose::new(shape, self, slide)))
+        } else {
+            shape
+        })
+    }
+
+    /// The shape with its top plate still level.
+    fn build_level(&self) -> Node {
         let mut rng = Rng::new(self.seed);
         let bottom = plate(&self.bottom, 0.0);
         let top = plate(&self.top, self.height - self.top.thickness);
@@ -182,13 +233,13 @@ impl Params {
         };
         // Trim so the plates' outer faces stay flat and the overall height is
         // exactly what was asked for.
-        Ok(Node::intersect(
+        Node::intersect(
             shape,
             Node::ZRange {
                 z0: 0.0,
                 z1: self.height,
             },
-        ))
+        )
     }
 }
 
