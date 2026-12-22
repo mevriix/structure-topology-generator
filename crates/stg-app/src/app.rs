@@ -8,6 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
+use stg_core::ends::{End, Flow};
 use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Stats, Strands, Style};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
@@ -312,11 +313,13 @@ impl App {
                 egui::CollapsingHeader::new("Bottom plate")
                     .default_open(true)
                     .show(ui, |ui| {
+                        changed |= end_ui(ui, &mut p.bottom.end, false);
                         changed |= section_ui(ui, "bottom", &mut p.bottom);
                     });
                 egui::CollapsingHeader::new("Top plate")
                     .default_open(true)
                     .show(ui, |ui| {
+                        changed |= end_ui(ui, &mut p.top.end, true);
                         changed |= section_ui(ui, "top", &mut p.top);
                         if ui.small_button("Copy bottom plate shape").clicked() {
                             p.top.profile = p.bottom.profile.clone();
@@ -404,6 +407,14 @@ impl App {
                         Color32::from_rgb(200, 40, 40),
                         format!("✖ too big for {}", self.s.params.printer.name),
                     );
+                }
+                if s.steady < 5.0 {
+                    ui.separator();
+                    ui.colored_label(Color32::from_rgb(200, 40, 40), "✖ may tip over")
+                        .on_hover_text(
+                            "A speaker's weight would sit too close to the edge of the base. \
+                             Move or tilt the top plate less, or widen the base.",
+                        );
                 }
                 if s.pieces > 1 {
                     ui.separator();
@@ -637,6 +648,49 @@ fn positions_ui(ui: &mut egui::Ui, p: &mut Params) -> bool {
         p.top.offset = p.bottom.offset;
         p.top_tilt_deg = [0.0, 0.0];
         changed = true;
+    }
+    changed
+}
+
+/// Flat plate, or feet or arms that continue the form.
+fn end_ui(ui: &mut egui::Ui, end: &mut End, top: bool) -> bool {
+    let mut changed = false;
+    let flows = end.flow().is_some();
+    ui.horizontal(|ui| {
+        if ui.selectable_label(!flows, "Flat plate").clicked() && flows {
+            *end = End::Flat;
+            changed = true;
+        }
+        let tip = if top {
+            "An open cradle with arms that rise around the speaker. The size below is the speaker's base."
+        } else {
+            "The form runs to the floor and spreads into feet"
+        };
+        if ui
+            .selectable_label(flows, "Flows with form")
+            .on_hover_text(tip)
+            .clicked()
+            && !flows
+        {
+            *end = End::Flowing(if top { Flow::arms() } else { Flow::feet() });
+            changed = true;
+        }
+    });
+    if let End::Flowing(f) = end {
+        let (limbs, rise, reach) = if top {
+            ("arms", "arm height", "arm flare")
+        } else {
+            ("feet", "how high feet climb", "how far feet spread")
+        };
+        changed |= ui
+            .add(egui::Slider::new(&mut f.limbs, 0..=if top { 8 } else { 10 }).text(limbs))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut f.rise, 0.0..=150.0).text(rise))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut f.reach, 0.0..=60.0).text(reach))
+            .changed();
     }
     changed
 }

@@ -5,6 +5,7 @@
 //! generator, then meshed with surface nets and exported as STL or 3MF.
 //! Units are millimetres throughout, with Z up and the bottom section at Z = 0.
 
+pub mod ends;
 pub mod export;
 pub mod generator;
 pub mod lattice;

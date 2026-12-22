@@ -101,7 +101,7 @@ impl WeatherField {
             return d;
         }
         let mask = if w.protect_faces {
-            let edge = (p.z - self.z_range.0).min(self.z_range.1 - p.z);
+            let edge = (p.z - self.z_range.0).min((self.z_range.1 - p.z).abs());
             (edge / FACE_FADE).clamp(0.0, 1.0)
         } else {
             1.0

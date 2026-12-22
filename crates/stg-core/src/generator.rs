@@ -3,6 +3,7 @@
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::ends::{self, End};
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
@@ -50,6 +51,7 @@ impl Default for Params {
             height: 120.0,
             top_tilt_deg: [0.0, 0.0],
             bottom: Section {
+                end: End::Flat,
                 profile: Profile::Rect {
                     width: 150.0,
                     depth: 170.0,
@@ -60,6 +62,7 @@ impl Default for Params {
                 rotation_deg: 0.0,
             },
             top: Section {
+                end: End::Flat,
                 profile: Profile::Rect {
                     width: 130.0,
                     depth: 150.0,
@@ -156,6 +159,7 @@ impl Params {
             return Err("resolution must be between 0.1 and 20 mm".into());
         }
         pose::validate(self)?;
+        ends::validate(self)?;
         match &self.style {
             Style::Strands(s) => {
                 if s.count == 0 || s.segments == 0 {
@@ -196,29 +200,37 @@ impl Params {
     /// The shape with its top plate still level.
     fn build_level(&self) -> Node {
         let mut rng = Rng::new(self.seed);
-        let bottom = plate(&self.bottom, 0.0);
-        let top = plate(&self.top, self.height - self.top.thickness);
+        // Flowing ends stand in for their plates.
+        let flowing = [&self.bottom, &self.top].map(|s| s.end.flow().is_some());
+        let join = |form: Vec<Node>, blend: f32| {
+            let mut parts = Vec::new();
+            if !flowing[0] {
+                parts.push(plate(&self.bottom, 0.0));
+            }
+            if !flowing[1] {
+                parts.push(plate(&self.top, self.height - self.top.thickness));
+            }
+            if flowing == [false, false] {
+                parts.extend(form);
+            } else {
+                parts.push(ends::grow(self, Node::smooth_union(form, blend)));
+            }
+            Node::smooth_union(parts, blend)
+        };
+
         // Parts blend into each other and into the plates.
         let shape = match &self.style {
-            Style::Strands(s) => {
-                let mut parts = vec![bottom, top];
-                parts.extend(strands(self, s, &mut rng));
-                Node::smooth_union(parts, s.blend)
-            }
+            Style::Strands(s) => join(strands(self, s, &mut rng), s.blend),
             Style::Brutalist(b) => {
                 let (parts, voids) = brutalist(self, b, &mut rng);
                 let mut form = Node::smooth_union(parts, b.blend);
                 if !voids.is_empty() {
                     form = Node::subtract(form, Node::union(voids));
                 }
-                Node::smooth_union(vec![bottom, top, form], b.blend)
+                join(vec![form], b.blend)
             }
-            Style::Lattice(l) => {
-                Node::smooth_union(vec![bottom, top, lattice(self, l, &mut rng)], l.blend)
-            }
-            Style::Sculpture(a) => {
-                Node::smooth_union(vec![bottom, top, sculpture(self, a, &mut rng)], a.blend)
-            }
+            Style::Lattice(l) => join(vec![lattice(self, l, &mut rng)], l.blend),
+            Style::Sculpture(a) => join(vec![sculpture(self, a, &mut rng)], a.blend),
         };
         let shape = if self.weathering.is_active() {
             let field = self
@@ -231,15 +243,18 @@ impl Params {
         } else {
             shape
         };
-        // Trim so the plates' outer faces stay flat and the overall height is
-        // exactly what was asked for.
-        Node::intersect(
-            shape,
-            Node::ZRange {
-                z0: 0.0,
-                z1: self.height,
-            },
-        )
+        // Trim so the outer faces stay flat and the overall height is exactly
+        // what was asked for. Only arms go higher, around the speaker.
+        let speaker = ends::speaker(self);
+        let z1 = match &speaker {
+            Some(s) => s.bounds().max.z,
+            None => self.height,
+        };
+        let shape = Node::intersect(shape, Node::ZRange { z0: 0.0, z1 });
+        match speaker {
+            Some(s) => Node::subtract(shape, s),
+            None => shape,
+        }
     }
 }
 
@@ -251,6 +266,34 @@ fn plate(s: &Section, z0: f32) -> Node {
         z0,
         z1: z0 + s.thickness,
     }
+}
+
+/// Height of a speaker's centre above the surface it rests on, mm. A typical
+/// 5-inch desktop monitor.
+const SPEAKER_CENTRE: f32 = 130.0;
+
+/// See [`Stats::steady`].
+fn steadiness(p: &Params, mesh: &Mesh) -> f32 {
+    let seat = p.top.offset().extend(p.height - p.top.thickness)
+        + p.top_turn() * Vec3::Z * (p.top.thickness + SPEAKER_CENTRE);
+    let own = mesh.centroid();
+    // Half planes along the edges of the footprint's outline, by direction.
+    let floor: Vec<Vec2> = mesh
+        .vertices
+        .iter()
+        .filter(|v| v.z < 0.5)
+        .map(|v| v.truncate())
+        .collect();
+    (0..180)
+        .map(|i| {
+            let d = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 180.0);
+            let edge = floor
+                .iter()
+                .map(|q| q.dot(d))
+                .fold(f32::NEG_INFINITY, f32::max);
+            edge - seat.truncate().dot(d).max(own.truncate().dot(d))
+        })
+        .fold(f32::INFINITY, f32::min)
 }
 
 /// A generated shape and its mesh.
@@ -275,6 +318,9 @@ pub struct Stats {
     pub crumbs_removed: usize,
     /// Voxel size actually used (it grows if the requested one would be too fine).
     pub voxel: f32,
+    /// How far inside its footprint the weight stays, mm. Counts the stand
+    /// itself and a speaker on top; negative means it falls over.
+    pub steady: f32,
     pub fit: Fit,
 }
 
@@ -301,6 +347,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         pieces: mesh.components(),
         crumbs_removed: crumbs,
         voxel: out.voxel,
+        steady: steadiness(params, &mesh),
         fit: params.printer.check(&bounds),
     };
     Ok(Generated { shape, mesh, stats })
