@@ -8,7 +8,9 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Brutalist, Lattice, Pattern, Stats, Strands, Style, Tendrils};
+use stg_core::generator::{
+    Architecture, Brutalist, Building, Lattice, Pattern, Stats, Strands, Style,
+};
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
 
@@ -118,6 +120,12 @@ impl App {
 
     fn new_shape(&mut self, ctx: &egui::Context) {
         self.s.params.seed = random_seed();
+        self.start_preview(ctx);
+    }
+
+    fn random_building(&mut self, ctx: &egui::Context) {
+        self.s.params.seed = random_seed();
+        self.s.params.style = Style::Architecture(Architecture::random(self.s.params.seed));
         self.start_preview(ctx);
     }
 
@@ -261,6 +269,13 @@ impl App {
                 self.start_preview(&ctx);
             }
         });
+        if ui
+            .add_sized([288.0, 32.0], egui::Button::new("🏠  Surprise me"))
+            .on_hover_text("Random building type, settings and seed (B)")
+            .clicked()
+        {
+            self.random_building(&ctx);
+        }
         ui.horizontal(|ui| {
             ui.label("Seed");
             changed |= ui
@@ -513,6 +528,9 @@ impl eframe::App for App {
             if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
                 self.new_shape(&ctx);
             }
+            if ctx.input(|i| i.key_pressed(egui::Key::B)) {
+                self.random_building(&ctx);
+            }
             if ctx.input(|i| i.key_pressed(egui::Key::R)) {
                 self.start_preview(&ctx);
             }
@@ -652,9 +670,9 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
         .show_ui(ui, |ui| {
             let options = [
                 Style::Strands(Strands::default()),
-                Style::Tendrils(Tendrils::default()),
                 Style::Brutalist(Brutalist::default()),
                 Style::Lattice(Lattice::default()),
+                Style::Architecture(Architecture::default()),
             ];
             for o in options {
                 let name = o.name();
@@ -666,96 +684,11 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
         });
     changed |= match style {
         Style::Strands(s) => strands_ui(ui, s),
-        Style::Tendrils(t) => tendrils_ui(ui, t),
         Style::Brutalist(b) => brutalist_ui(ui, b),
         Style::Lattice(l) => lattice_ui(ui, l),
+        Style::Architecture(a) => architecture_ui(ui, a),
     };
     changed
-}
-
-fn tendrils_ui(ui: &mut egui::Ui, t: &mut Tendrils) -> bool {
-    let mut c = false;
-    let mut slider = |ui: &mut egui::Ui,
-                      v: &mut f32,
-                      r: std::ops::RangeInclusive<f32>,
-                      label: &str,
-                      tip: &str| {
-        let resp = ui.add(egui::Slider::new(v, r).text(label));
-        c |= if tip.is_empty() {
-            resp
-        } else {
-            resp.on_hover_text(tip)
-        }
-        .changed();
-    };
-    slider(
-        ui,
-        &mut t.radius_bottom,
-        2.0..=30.0,
-        "stem thickness at bottom",
-        "",
-    );
-    slider(
-        ui,
-        &mut t.radius_top,
-        2.0..=30.0,
-        "stem thickness at top",
-        "",
-    );
-    slider(
-        ui,
-        &mut t.wander,
-        0.0..=80.0,
-        "wander",
-        "How far stems bow sideways",
-    );
-    slider(ui, &mut t.wiggle, 0.0..=20.0, "wiggle", "");
-    slider(ui, &mut t.twist_deg, -360.0..=360.0, "twist (°)", "");
-    slider(ui, &mut t.branch_length, 5.0..=80.0, "branch length", "");
-    slider(
-        ui,
-        &mut t.branch_ratio,
-        0.2..=1.0,
-        "branch thickness",
-        "Relative to the stem",
-    );
-    slider(
-        ui,
-        &mut t.rise,
-        -1.0..=1.0,
-        "branch rise",
-        "-1 droops, 0 level, 1 reaches up",
-    );
-    slider(ui, &mut t.curl, 0.0..=2.5, "curl (turns)", "");
-    slider(ui, &mut t.curl_size, 3.0..=30.0, "curl size", "");
-    slider(
-        ui,
-        &mut t.min_radius,
-        1.0..=6.0,
-        "thinnest tip",
-        "Keep 2.5 mm or more so concrete fills it",
-    );
-    slider(
-        ui,
-        &mut t.blend,
-        0.0..=30.0,
-        "blend",
-        "Fillet where parts meet",
-    );
-    slider(
-        ui,
-        &mut t.spread,
-        0.0..=1.0,
-        "spread",
-        "0 = centre, 1 = plate edge",
-    );
-    c |= ui
-        .add(egui::Slider::new(&mut t.stems, 1..=16).text("stems"))
-        .changed();
-    c |= ui
-        .add(egui::Slider::new(&mut t.branches, 0..=10).text("branches per stem"))
-        .changed();
-    c
 }
 
 fn brutalist_ui(ui: &mut egui::Ui, b: &mut Brutalist) -> bool {
@@ -921,6 +854,97 @@ fn lattice_ui(ui: &mut egui::Ui, l: &mut Lattice) -> bool {
         0.0..=15.0,
         "blend",
         "Fillet where parts meet",
+    );
+    c
+}
+
+fn architecture_ui(ui: &mut egui::Ui, a: &mut Architecture) -> bool {
+    let mut c = false;
+    egui::ComboBox::from_id_salt("architecture-building")
+        .selected_text(a.building.name())
+        .show_ui(ui, |ui| {
+            for b in Building::ALL {
+                let tip = match b {
+                    Building::WebbedLegs => "Smooth legs that pinch and web together",
+                    Building::RoofBlades => "Long arched roof blades, overlapping like shingles",
+                    Building::PorousSkin => "A hollow skin with oval openings and small holes",
+                    Building::Vaults => "Sweeping arches between flared columns",
+                    Building::RibbedFloors => "Stepped floors carried on leaning ribs",
+                    Building::CarvedBlock => "A heavy block with deep square cuts",
+                    Building::StackedBoxes => "Long boxes stacked crosswise",
+                    Building::CurvedBalconies => "Rounded balconies sweeping from a tower",
+                };
+                let resp = ui
+                    .selectable_label(a.building == b, b.name())
+                    .on_hover_text(tip);
+                if resp.clicked() && a.building != b {
+                    *a = Architecture::new(b);
+                    c = true;
+                }
+            }
+        });
+    if ui
+        .button("Randomise these settings")
+        .on_hover_text("Keeps the building type")
+        .clicked()
+    {
+        *a = Architecture::random_settings(a.building, random_seed());
+        c = true;
+    }
+    c |= ui
+        .add(egui::Slider::new(&mut a.count, a.building.counts()).text(a.building.count_label()))
+        .changed();
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        c |= ui
+            .add(egui::Slider::new(v, r).text(label))
+            .on_hover_text(tip)
+            .changed();
+    };
+    slider(
+        ui,
+        &mut a.thickness,
+        4.0..=30.0,
+        "thickness",
+        "Walls, slabs and legs; keep 6 mm or more for concrete",
+    );
+    slider(
+        ui,
+        &mut a.openness,
+        0.0..=1.0,
+        "openness",
+        "0 = heavy, 1 = airy",
+    );
+    slider(
+        ui,
+        &mut a.reach,
+        0.0..=1.0,
+        "reach",
+        "How far parts lean, bulge or cantilever out",
+    );
+    slider(
+        ui,
+        &mut a.variation,
+        0.0..=1.0,
+        "variation",
+        "How much each seed changes sizes and positions",
+    );
+    if a.building.has_detail() {
+        let (label, tip) = match a.building {
+            Building::PorousSkin => ("small holes", "0 = a smooth skin"),
+            _ => ("windows", "0 = plain boxes"),
+        };
+        slider(ui, &mut a.detail, 0.0..=1.0, label, tip);
+    }
+    slider(
+        ui,
+        &mut a.blend,
+        0.0..=40.0,
+        "blend",
+        "Fillet where parts meet; 0 = hard joints",
     );
     c
 }

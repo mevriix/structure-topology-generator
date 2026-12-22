@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::architecture::architecture;
+pub use crate::architecture::{Architecture, Building};
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
@@ -9,8 +11,8 @@ use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
 use crate::sdf::{Aabb, Node};
 use crate::section::{Profile, Section};
-pub use crate::styles::{Brutalist, Strands, Tendrils};
-use crate::styles::{brutalist, strands, tendrils};
+pub use crate::styles::{Brutalist, Strands};
+use crate::styles::{brutalist, strands};
 use crate::weathering::Weathering;
 
 /// Everything needed to reproduce a shape. Same params + same seed = same shape.
@@ -74,21 +76,21 @@ impl Default for Params {
 pub enum Style {
     /// Curving tapered strands from the bottom plate to the top, blended together.
     Strands(Strands),
-    /// Vine-like stems with branches that end in curls.
-    Tendrils(Tendrils),
     /// Stacked slabs on piers and fins, hard edges.
     Brutalist(Brutalist),
     /// Repeating cells of bars or curved sheets.
     Lattice(Lattice),
+    /// Randomised building types: vaults, ribs, stacked boxes and more.
+    Architecture(Architecture),
 }
 
 impl Style {
     pub fn name(&self) -> &'static str {
         match self {
             Style::Strands(_) => "Strands",
-            Style::Tendrils(_) => "Tendrils",
             Style::Brutalist(_) => "Brutalist",
             Style::Lattice(_) => "Lattice",
+            Style::Architecture(_) => "Architecture",
         }
     }
 }
@@ -128,20 +130,13 @@ impl Params {
                     return Err("strand radii must be positive".into());
                 }
             }
-            Style::Tendrils(t) => {
-                if t.stems == 0 {
-                    return Err("tendrils need at least one stem".into());
-                }
-                if t.radius_bottom <= 0.0 || t.radius_top <= 0.0 || t.min_radius <= 0.0 {
-                    return Err("tendril radii must be positive".into());
-                }
-            }
             Style::Brutalist(b) => {
                 if b.pier_size <= 0.0 || b.slab_thickness <= 0.0 || b.slab_scale <= 0.0 {
                     return Err("brutalist sizes must be positive".into());
                 }
             }
             Style::Lattice(l) => l.validate(self)?,
+            Style::Architecture(a) => a.validate(self)?,
         }
         Ok(())
     }
@@ -159,11 +154,6 @@ impl Params {
                 parts.extend(strands(self, s, &mut rng));
                 Node::smooth_union(parts, s.blend)
             }
-            Style::Tendrils(t) => {
-                let mut parts = vec![bottom, top];
-                parts.extend(tendrils(self, t, &mut rng));
-                Node::smooth_union(parts, t.blend)
-            }
             Style::Brutalist(b) => {
                 let (parts, voids) = brutalist(self, b, &mut rng);
                 let mut form = Node::smooth_union(parts, b.blend);
@@ -174,6 +164,9 @@ impl Params {
             }
             Style::Lattice(l) => {
                 Node::smooth_union(vec![bottom, top, lattice(self, l, &mut rng)], l.blend)
+            }
+            Style::Architecture(a) => {
+                Node::smooth_union(vec![bottom, top, architecture(self, a, &mut rng)], a.blend)
             }
         };
         let shape = if self.weathering.is_active() {
@@ -347,9 +340,9 @@ mod tests {
     fn every_style_generates_one_piece() {
         let styles = [
             Style::Strands(Strands::default()),
-            Style::Tendrils(Tendrils::default()),
             Style::Brutalist(Brutalist::default()),
             Style::Lattice(Lattice::default()),
+            Style::Architecture(Architecture::default()),
         ];
         for style in styles {
             let name = style.name();

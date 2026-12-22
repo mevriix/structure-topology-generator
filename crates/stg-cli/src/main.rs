@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use stg_core::generator::{Architecture, Style};
 use stg_core::{Params, export, generate};
 
 mod preview;
@@ -37,6 +38,10 @@ enum Cmd {
         /// Generate this many variations, using consecutive seeds.
         #[arg(short = 'n', long, default_value_t = 1)]
         count: u64,
+        /// Pick a random building type and settings from the seed, keeping the
+        /// plates and everything else from the config.
+        #[arg(long)]
+        random: bool,
         /// Override the voxel size in mm (1.0 preview, 0.5 final).
         #[arg(short, long)]
         resolution: Option<f32>,
@@ -59,6 +64,7 @@ fn main() -> Result<()> {
             config,
             seed,
             count,
+            random,
             resolution,
             out,
             preview,
@@ -77,6 +83,9 @@ fn main() -> Result<()> {
             let first = seed.unwrap_or(params.seed);
             for s in first..first + count.max(1) {
                 params.seed = s;
+                if random {
+                    params.style = Style::Architecture(Architecture::random(s));
+                }
                 let path = if count > 1 {
                     with_seed(&out, s)
                 } else {

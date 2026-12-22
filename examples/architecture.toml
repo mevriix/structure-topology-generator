@@ -1,0 +1,24 @@
+# Ribbed floors: stepped slabs carried on bent, outward-leaning ribs.
+seed = 2
+height = 130.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 4.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 4.0 }
+
+[style]
+kind = "architecture"
+# webbed_legs, roof_blades, porous_skin, vaults, ribbed_floors,
+# carved_block, stacked_boxes or curved_balconies
+building = "ribbed_floors"
+count = 4        # ribs per side here; legs, blades, layers… for other types
+thickness = 8.0  # walls, slabs and legs, mm
+openness = 0.5   # 0 heavy, 1 airy
+reach = 0.6      # how far parts lean, bulge or cantilever
+variation = 0.5  # how much the seed changes
+detail = 0.5     # small holes (porous_skin) or window bands (stacked_boxes)
+blend = 1.5      # fillet where parts meet, mm
