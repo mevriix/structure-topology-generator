@@ -2,13 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::architecture::architecture;
-pub use crate::architecture::{Architecture, Building};
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
 use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
+use crate::sculpture::sculpture;
+pub use crate::sculpture::{Sculpture, Shape};
 use crate::sdf::{Aabb, Node};
 use crate::section::{Profile, Section};
 pub use crate::styles::{Brutalist, Strands};
@@ -80,8 +80,8 @@ pub enum Style {
     Brutalist(Brutalist),
     /// Repeating cells of bars or curved sheets.
     Lattice(Lattice),
-    /// Randomised building types: vaults, ribs, stacked boxes and more.
-    Architecture(Architecture),
+    /// Twisting, layered, carved and ribbed sculptural forms.
+    Sculpture(Sculpture),
 }
 
 impl Style {
@@ -90,7 +90,7 @@ impl Style {
             Style::Strands(_) => "Strands",
             Style::Brutalist(_) => "Brutalist",
             Style::Lattice(_) => "Lattice",
-            Style::Architecture(_) => "Architecture",
+            Style::Sculpture(_) => "Sculpted",
         }
     }
 }
@@ -136,7 +136,7 @@ impl Params {
                 }
             }
             Style::Lattice(l) => l.validate(self)?,
-            Style::Architecture(a) => a.validate(self)?,
+            Style::Sculpture(a) => a.validate(self)?,
         }
         Ok(())
     }
@@ -165,8 +165,8 @@ impl Params {
             Style::Lattice(l) => {
                 Node::smooth_union(vec![bottom, top, lattice(self, l, &mut rng)], l.blend)
             }
-            Style::Architecture(a) => {
-                Node::smooth_union(vec![bottom, top, architecture(self, a, &mut rng)], a.blend)
+            Style::Sculpture(a) => {
+                Node::smooth_union(vec![bottom, top, sculpture(self, a, &mut rng)], a.blend)
             }
         };
         let shape = if self.weathering.is_active() {
@@ -342,7 +342,7 @@ mod tests {
             Style::Strands(Strands::default()),
             Style::Brutalist(Brutalist::default()),
             Style::Lattice(Lattice::default()),
-            Style::Architecture(Architecture::default()),
+            Style::Sculpture(Sculpture::default()),
         ];
         for style in styles {
             let name = style.name();

@@ -1,0 +1,23 @@
+# Folded blades sweeping round a spine in overlapping wings.
+seed = 5
+height = 130.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 4.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 4.0 }
+
+[style]
+kind = "sculpture"
+# sinew, blades, pores, sweeps, ribs, carved, stacked or strata
+shape = "blades"
+count = 28       # blades here; ribs, blocks, layers and so on for other shapes
+thickness = 5.0  # limbs, skins, ribs and layers, mm
+openness = 0.5   # 0 heavy, 1 airy
+reach = 0.6      # how far parts lean, twist, bulge or fling out
+variation = 0.6  # how much the seed changes
+detail = 0.6     # folds here; strands, holes, lines and so on for other shapes
+blend = 3.0      # fillet where parts meet, mm

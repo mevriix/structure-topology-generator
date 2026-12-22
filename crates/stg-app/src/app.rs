@@ -8,9 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{
-    Architecture, Brutalist, Building, Lattice, Pattern, Stats, Strands, Style,
-};
+use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Stats, Strands, Style};
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
 
@@ -123,9 +121,9 @@ impl App {
         self.start_preview(ctx);
     }
 
-    fn random_building(&mut self, ctx: &egui::Context) {
+    fn random_shape(&mut self, ctx: &egui::Context) {
         self.s.params.seed = random_seed();
-        self.s.params.style = Style::Architecture(Architecture::random(self.s.params.seed));
+        self.s.params.style = Style::Sculpture(Sculpture::random(self.s.params.seed));
         self.start_preview(ctx);
     }
 
@@ -271,10 +269,10 @@ impl App {
         });
         if ui
             .add_sized([288.0, 32.0], egui::Button::new("🏠  Surprise me"))
-            .on_hover_text("Random building type, settings and seed (B)")
+            .on_hover_text("Random sculpted shape, settings and seed (B)")
             .clicked()
         {
-            self.random_building(&ctx);
+            self.random_shape(&ctx);
         }
         ui.horizontal(|ui| {
             ui.label("Seed");
@@ -529,7 +527,7 @@ impl eframe::App for App {
                 self.new_shape(&ctx);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::B)) {
-                self.random_building(&ctx);
+                self.random_shape(&ctx);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::R)) {
                 self.start_preview(&ctx);
@@ -672,7 +670,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
                 Style::Strands(Strands::default()),
                 Style::Brutalist(Brutalist::default()),
                 Style::Lattice(Lattice::default()),
-                Style::Architecture(Architecture::default()),
+                Style::Sculpture(Sculpture::default()),
             ];
             for o in options {
                 let name = o.name();
@@ -686,7 +684,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
         Style::Strands(s) => strands_ui(ui, s),
         Style::Brutalist(b) => brutalist_ui(ui, b),
         Style::Lattice(l) => lattice_ui(ui, l),
-        Style::Architecture(a) => architecture_ui(ui, a),
+        Style::Sculpture(a) => sculpture_ui(ui, a),
     };
     changed
 }
@@ -858,41 +856,41 @@ fn lattice_ui(ui: &mut egui::Ui, l: &mut Lattice) -> bool {
     c
 }
 
-fn architecture_ui(ui: &mut egui::Ui, a: &mut Architecture) -> bool {
+fn sculpture_ui(ui: &mut egui::Ui, a: &mut Sculpture) -> bool {
     let mut c = false;
-    egui::ComboBox::from_id_salt("architecture-building")
-        .selected_text(a.building.name())
+    egui::ComboBox::from_id_salt("sculpture-shape")
+        .selected_text(a.shape.name())
         .show_ui(ui, |ui| {
-            for b in Building::ALL {
+            for b in Shape::ALL {
                 let tip = match b {
-                    Building::WebbedLegs => "Smooth legs that pinch and web together",
-                    Building::RoofBlades => "Long arched roof blades, overlapping like shingles",
-                    Building::PorousSkin => "A hollow skin with oval openings and small holes",
-                    Building::Vaults => "Sweeping arches between flared columns",
-                    Building::RibbedFloors => "Stepped floors carried on leaning ribs",
-                    Building::CarvedBlock => "A heavy block with deep square cuts",
-                    Building::StackedBoxes => "Long boxes stacked crosswise",
-                    Building::CurvedBalconies => "Rounded balconies sweeping from a tower",
+                    Shape::Sinew => "Crossing limbs that web together, laced with strands",
+                    Shape::Blades => "Folded blades sweeping round a spine",
+                    Shape::Pores => "A billowing skin with tilted mouths and small holes",
+                    Shape::Sweeps => "Twisting shells between scooped hollows",
+                    Shape::Ribs => "A cage of thin ribs that rolls like a wave",
+                    Shape::Carved => "A leaning monolith, carved again and again",
+                    Shape::Stacked => "Tilted blocks of all sizes wedged together",
+                    Shape::Strata => "Flowing layers, each with its own outline",
                 };
                 let resp = ui
-                    .selectable_label(a.building == b, b.name())
+                    .selectable_label(a.shape == b, b.name())
                     .on_hover_text(tip);
-                if resp.clicked() && a.building != b {
-                    *a = Architecture::new(b);
+                if resp.clicked() && a.shape != b {
+                    *a = Sculpture::new(b);
                     c = true;
                 }
             }
         });
     if ui
         .button("Randomise these settings")
-        .on_hover_text("Keeps the building type")
+        .on_hover_text("Keeps the kind of shape")
         .clicked()
     {
-        *a = Architecture::random_settings(a.building, random_seed());
+        *a = Sculpture::random_settings(a.shape, random_seed());
         c = true;
     }
     c |= ui
-        .add(egui::Slider::new(&mut a.count, a.building.counts()).text(a.building.count_label()))
+        .add(egui::Slider::new(&mut a.count, a.shape.counts()).text(a.shape.count_label()))
         .changed();
     let mut slider = |ui: &mut egui::Ui,
                       v: &mut f32,
@@ -907,9 +905,9 @@ fn architecture_ui(ui: &mut egui::Ui, a: &mut Architecture) -> bool {
     slider(
         ui,
         &mut a.thickness,
-        4.0..=30.0,
+        2.0..=30.0,
         "thickness",
-        "Walls, slabs and legs; keep 6 mm or more for concrete",
+        "Limbs, skins, ribs and layers; thin parts are harder to cast",
     );
     slider(
         ui,
@@ -923,7 +921,7 @@ fn architecture_ui(ui: &mut egui::Ui, a: &mut Architecture) -> bool {
         &mut a.reach,
         0.0..=1.0,
         "reach",
-        "How far parts lean, bulge or cantilever out",
+        "How far parts lean, twist, bulge or fling out",
     );
     slider(
         ui,
@@ -932,13 +930,13 @@ fn architecture_ui(ui: &mut egui::Ui, a: &mut Architecture) -> bool {
         "variation",
         "How much each seed changes sizes and positions",
     );
-    if a.building.has_detail() {
-        let (label, tip) = match a.building {
-            Building::PorousSkin => ("small holes", "0 = a smooth skin"),
-            _ => ("windows", "0 = plain boxes"),
-        };
-        slider(ui, &mut a.detail, 0.0..=1.0, label, tip);
-    }
+    slider(
+        ui,
+        &mut a.detail,
+        0.0..=1.0,
+        "detail",
+        a.shape.detail_hint(),
+    );
     slider(
         ui,
         &mut a.blend,

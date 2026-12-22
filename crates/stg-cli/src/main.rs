@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use stg_core::generator::{Architecture, Style};
+use stg_core::generator::{Sculpture, Style};
 use stg_core::{Params, export, generate};
 
 mod preview;
@@ -38,7 +38,7 @@ enum Cmd {
         /// Generate this many variations, using consecutive seeds.
         #[arg(short = 'n', long, default_value_t = 1)]
         count: u64,
-        /// Pick a random building type and settings from the seed, keeping the
+        /// Pick a random sculpted shape and settings from the seed, keeping the
         /// plates and everything else from the config.
         #[arg(long)]
         random: bool,
@@ -84,7 +84,7 @@ fn main() -> Result<()> {
             for s in first..first + count.max(1) {
                 params.seed = s;
                 if random {
-                    params.style = Style::Architecture(Architecture::random(s));
+                    params.style = Style::Sculpture(Sculpture::random(s));
                 }
                 let path = if count > 1 {
                     with_seed(&out, s)
