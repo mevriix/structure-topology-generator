@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lattice::lattice;
+pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf, solid_volume};
 use crate::mould::Mould;
 use crate::printer::{Fit, Printer};
@@ -80,6 +82,8 @@ pub enum Style {
     Tendrils(Tendrils),
     /// Stacked slabs on piers and fins, hard edges.
     Brutalist(Brutalist),
+    /// Repeating cells of bars or curved sheets.
+    Lattice(Lattice),
 }
 
 impl Style {
@@ -88,6 +92,7 @@ impl Style {
             Style::Strands(_) => "Strands",
             Style::Tendrils(_) => "Tendrils",
             Style::Brutalist(_) => "Brutalist",
+            Style::Lattice(_) => "Lattice",
         }
     }
 }
@@ -141,6 +146,7 @@ impl Params {
                     return Err("brutalist sizes must be positive".into());
                 }
             }
+            Style::Lattice(l) => l.validate(self)?,
         }
         Ok(())
     }
@@ -188,6 +194,9 @@ impl Params {
                     form = Node::subtract(form, Node::union(voids));
                 }
                 Node::smooth_union(vec![bottom, top, form], b.blend)
+            }
+            Style::Lattice(l) => {
+                Node::smooth_union(vec![bottom, top, lattice(self, l, &mut rng)], l.blend)
             }
         };
         let shape = if self.weathering.is_active() {
@@ -377,6 +386,7 @@ mod tests {
             Style::Strands(Strands::default()),
             Style::Tendrils(Tendrils::default()),
             Style::Brutalist(Brutalist::default()),
+            Style::Lattice(Lattice::default()),
         ];
         for style in styles {
             let name = style.name();

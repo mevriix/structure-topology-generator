@@ -15,6 +15,7 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
 | 3 | Styles: organic tendrils, brutalist, weathering | **done** |
 | 4 | Mould output: break-away shell, pour opening, rim, score lines | **done** |
+| 5 | Lattices: bar and curved-sheet patterns | **done** |
 
 ## Moulds
 
@@ -51,10 +52,22 @@ the mould; vent holes are a possible next feature.
 - **Brutalist**: stacked slabs on piers and fins, chamfered edges, optional
   solid core and voids punched through. Piers always stand fully on the slabs
   above and below, so nothing floats.
+- **Lattice**: repeating cells that follow the plates, in six patterns. The
+  *cross-braced*, *diamond*, *octet truss* and *cubic grid* patterns are made of
+  round bars; *gyroid* and *Schwarz P* are curved sheets. Cell size, thickness,
+  waist, twist and irregularity are adjustable.
 - **Weathering** (any style): erosion gouges, pits and cracks. It only ever
   removes material, keeps the top and bottom faces flat by default, and loose
   crumbs it cuts off are deleted automatically. Use a 0.5 mm export voxel for
   fine cracks.
+
+![Lattice patterns](docs/lattices.png)
+
+Casting lattices: *cross-braced* and *diamond* have no level bars, so at the
+default settings no air is trapped when the mould is filled. Every opening in a
+lattice is lined with mould wall that has to be snapped out afterwards, so keep
+cells large (the defaults leave room for pliers) and bars 6 mm or thicker, and
+use a fluid, fine-grained mix.
 
 Hard edges stay crisp because the mesher uses dual contouring (*sharp edges*
 under Quality; on by default).
@@ -118,9 +131,9 @@ default.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.
-- **`style`**: what fills the space, with `kind` = `strands`, `tendrils` or
-  `brutalist`. See `examples/` for each one's settings; the field comments in
-  `crates/stg-core/src/styles.rs` describe them all.
+- **`style`**: what fills the space, with `kind` = `strands`, `tendrils`,
+  `brutalist` or `lattice`. See `examples/` for each one's settings; the field comments in
+  `crates/stg-core/src/styles.rs` and `lattice.rs` describe them all.
 - **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
   `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
 - **`sharp_edges`**: crisp hard edges when meshing (default true).

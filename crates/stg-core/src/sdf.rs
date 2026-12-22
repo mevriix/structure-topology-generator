@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::lattice::{Sheet, Struts};
 use crate::mould::MouldField;
 use crate::section::Profile;
 use crate::weathering::WeatherField;
@@ -98,6 +99,10 @@ pub enum Node {
         rotation: f32,
         chamfer: f32,
     },
+    /// A network of round bars (see [`crate::lattice`]).
+    Struts(Box<Struts>),
+    /// A thickened periodic surface (see [`crate::lattice`]).
+    Sheet(Box<Sheet>),
     /// Weathering applied to `base` (only ever removes material).
     Weather {
         base: Box<Node>,
@@ -218,6 +223,8 @@ impl Node {
                 }
                 d
             }
+            Node::Struts(s) => s.eval(p),
+            Node::Sheet(s) => s.eval(p),
             Node::Weather { base, field } => field.apply(base.eval(p), p),
             Node::Mould { base, field } => field.apply(base.eval(p), p),
             Node::TurnOver { base, height } => base.eval(turn(p, *height)),
@@ -254,7 +261,7 @@ impl Node {
     /// empty space: both change no faster than distance does, and the true
     /// value lies between them. They equal `eval` except around weathering,
     /// whose noise changes quickly but only within `max_depth` under the
-    /// surface, and anything built on top of it.
+    /// surface, lattice sheets, and anything built on top of them.
     pub fn bound_range(&self, p: Vec3) -> (f32, f32) {
         match self {
             Node::Weather { base, field } => {
@@ -270,6 +277,21 @@ impl Node {
             Node::Subtract { base, cut } => {
                 let (b, c) = (base.bound_range(p), cut.bound_range(p));
                 (b.0.max(-c.1), b.1.max(-c.0))
+            }
+            Node::Sheet(s) => s.range(p),
+            Node::SmoothUnion {
+                children,
+                bounds,
+                k,
+            } => {
+                let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
+                for (c, b) in children.iter().zip(bounds) {
+                    if b.distance(p) < hi + k {
+                        let r = c.bound_range(p);
+                        (lo, hi) = (smin(lo, r.0, *k), smin(hi, r.1, *k));
+                    }
+                }
+                (lo, hi)
             }
             _ => {
                 let d = self.eval(p);
@@ -307,6 +329,8 @@ impl Node {
                     *center + Vec3::new(r, r, half.z),
                 )
             }
+            Node::Struts(s) => s.bounds(),
+            Node::Sheet(s) => s.bounds(),
             Node::Weather { base, .. } => base.bounds(),
             Node::Mould { base, field } => {
                 let b = base.bounds().expand(field.reach());

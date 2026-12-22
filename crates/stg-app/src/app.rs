@@ -8,7 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Brutalist, Stats, Strands, Style, Tendrils};
+use stg_core::generator::{Brutalist, Lattice, Pattern, Stats, Strands, Style, Tendrils};
 use stg_core::mould::Mould;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
@@ -664,6 +664,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
                 Style::Strands(Strands::default()),
                 Style::Tendrils(Tendrils::default()),
                 Style::Brutalist(Brutalist::default()),
+                Style::Lattice(Lattice::default()),
             ];
             for o in options {
                 let name = o.name();
@@ -677,6 +678,7 @@ fn style_ui(ui: &mut egui::Ui, style: &mut Style) -> bool {
         Style::Strands(s) => strands_ui(ui, s),
         Style::Tendrils(t) => tendrils_ui(ui, t),
         Style::Brutalist(b) => brutalist_ui(ui, b),
+        Style::Lattice(l) => lattice_ui(ui, l),
     };
     changed
 }
@@ -843,6 +845,93 @@ fn brutalist_ui(ui: &mut egui::Ui, b: &mut Brutalist) -> bool {
         .add(egui::Slider::new(&mut b.voids, 0..=8).text("voids"))
         .on_hover_text("Openings punched through")
         .changed();
+    c
+}
+
+fn lattice_ui(ui: &mut egui::Ui, l: &mut Lattice) -> bool {
+    let mut c = false;
+    egui::ComboBox::from_id_salt("lattice-pattern")
+        .selected_text(l.pattern.name())
+        .show_ui(ui, |ui| {
+            for p in Pattern::ALL {
+                let tip = match p {
+                    Pattern::Cross => "An X through every cell; lets air out when casting",
+                    Pattern::Diamond => "Open and airy, four bars per joint",
+                    Pattern::Octet => "Triangles everywhere: stiffest and densest",
+                    Pattern::Cubic => "Upright posts and level beams",
+                    Pattern::Gyroid => "One smooth, continuously curving sheet",
+                    Pattern::Schwarz => "Rounded chambers joined by round openings",
+                };
+                let resp = ui
+                    .selectable_label(l.pattern == p, p.name())
+                    .on_hover_text(tip);
+                if resp.clicked() && l.pattern != p {
+                    // Patterns differ a lot in how busy a cell is, so
+                    // start each at a size that suits it.
+                    l.pattern = p;
+                    (l.cell, l.cell_height) = p.suggested_cell();
+                    c = true;
+                }
+            }
+        });
+    let mut slider = |ui: &mut egui::Ui,
+                      v: &mut f32,
+                      r: std::ops::RangeInclusive<f32>,
+                      label: &str,
+                      tip: &str| {
+        let resp = ui.add(egui::Slider::new(v, r).text(label));
+        c |= if tip.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(tip)
+        }
+        .changed();
+    };
+    slider(ui, &mut l.cell, 12.0..=100.0, "cell width", "");
+    slider(
+        ui,
+        &mut l.cell_height,
+        12.0..=120.0,
+        "cell height",
+        "Taller than wide makes steeper bars, which print and fill better",
+    );
+    let tip = "Bar diameter or sheet thickness; keep 6 mm or more so concrete fills it";
+    slider(
+        ui,
+        &mut l.thickness_bottom,
+        2.0..=30.0,
+        "thickness at bottom",
+        tip,
+    );
+    slider(
+        ui,
+        &mut l.thickness_top,
+        2.0..=30.0,
+        "thickness at top",
+        tip,
+    );
+    slider(
+        ui,
+        &mut l.irregularity,
+        0.0..=1.0,
+        "irregularity",
+        "0 = perfectly regular; the seed changes how cells are distorted",
+    );
+    slider(
+        ui,
+        &mut l.waist,
+        -0.5..=0.7,
+        "waist",
+        "Narrows the middle; negative bulges it out",
+    );
+    slider(ui, &mut l.twist_deg, -180.0..=180.0, "twist (°)", "");
+    slider(
+        ui,
+        &mut l.blend,
+        0.0..=15.0,
+        "blend",
+        "Fillet where parts meet",
+    );
     c
 }
 

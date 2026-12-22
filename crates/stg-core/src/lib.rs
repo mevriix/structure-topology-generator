@@ -7,6 +7,7 @@
 
 pub mod export;
 pub mod generator;
+pub mod lattice;
 pub mod mesh;
 pub mod mould;
 pub mod noise;

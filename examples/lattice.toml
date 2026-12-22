@@ -1,0 +1,24 @@
+# Cross-braced lattice speaker stand with a slim waist.
+seed = 1
+height = 130.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 10.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 6.0 }
+
+[style]
+kind = "lattice"
+# cross, diamond, octet, cubic (bars) or gyroid, schwarz (curved sheets)
+pattern = "cross"
+cell = 45.0
+cell_height = 57.0
+thickness_bottom = 9.0
+thickness_top = 7.0
+blend = 3.0
+irregularity = 0.0
+waist = 0.25
+twist_deg = 0.0
