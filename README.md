@@ -88,6 +88,10 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   (or R) rebuilds with the same seed.
 - **Surprise me** (or B) picks a random sculpted shape with random settings.
 - With **Live** ticked, every slider change regenerates straight away.
+- **Plate positions** sets the distance between the plates, and slides or tilts
+  the top one. The form follows, and stays joined to both. If the plates would
+  touch, the app says how far apart they need to be. Size, shape, thickness and
+  rotation are set for each plate separately.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
@@ -95,6 +99,8 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   set under Quality) and writes the mesh plus a `.toml` with its settings.
 - **Save / Load settings…** keep parameter sets you like. The app also
   remembers your last settings between launches.
+
+![Plate positions](docs/plate-positions.png)
 
 ## Command line
 
@@ -129,7 +135,9 @@ See [`examples/speaker-stand.toml`](examples/speaker-stand.toml) for every
 field. All sizes are millimetres. Anything you leave out of a config uses the
 default.
 
-- **`height`**: total height including both plates.
+- **`height`**: total height including both plates (before any tilt).
+- **`top_tilt_deg`**: `[x, y]` tilt of the top plate in degrees. Positive x
+  raises its back edge, positive y its left edge. The form bends to follow.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.

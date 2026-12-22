@@ -66,6 +66,12 @@ impl Shape {
         }
     }
 
+    /// Whether the shape is built around one upright axis; see
+    /// [`crate::pose`].
+    pub(crate) fn is_upright(self) -> bool {
+        matches!(self, Shape::Ribs | Shape::Carved | Shape::Stacked)
+    }
+
     /// What `count` counts for this shape.
     pub fn count_label(self) -> &'static str {
         match self {
