@@ -13,18 +13,17 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 |---|---|---|
 | 1 | Geometry core and command line tool | **done** |
 | 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
-| 3 | Styles: organic tendrils, brutalist, weathering | **done** |
+| 3 | Styles: strands, brutalist, weathering | **done** |
 | 4 | Lattices: bar and curved-sheet patterns | **done** |
+| 5 | Sculpted: eight randomised, richly detailed shapes | **done** |
 
 ## Styles
 
-| Tendrils | Brutalist | Brutalist, weathered |
-|---|---|---|
-| ![Tendrils](docs/tendrils-app.png) | ![Brutalist](docs/brutalist.png) | ![Weathered](docs/weathered-brutalist.png) |
+| Brutalist | Brutalist, weathered |
+|---|---|
+| ![Brutalist](docs/brutalist.png) | ![Weathered](docs/weathered-brutalist.png) |
 
 - **Strands**: smooth curving columns between the plates.
-- **Tendrils**: vine-like stems with side branches that end in curls. Keep
-  *thinnest tip* at 2.5 mm or more so concrete fills them.
 - **Brutalist**: stacked slabs on piers and fins, chamfered edges, optional
   solid core and voids punched through. Piers always stand fully on the slabs
   above and below, so nothing floats.
@@ -32,10 +31,35 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
   *cross-braced*, *diamond*, *octet truss* and *cubic grid* patterns are made of
   round bars; *gyroid* and *Schwarz P* are curved sheets. Cell size, thickness,
   waist, twist and irregularity are adjustable.
+- **Sculpted**: eight detailed shapes, described below.
 - **Weathering** (any style): erosion gouges, pits and cracks. It only ever
   removes material, keeps the top and bottom faces flat by default, and loose
   crumbs it cuts off are deleted automatically. Use a 0.5 mm export voxel for
   fine cracks.
+
+![Sculpted shapes](docs/sculptures.png)
+
+The **Sculpted** style takes its mood from expressive concrete architecture
+(mass, sweep, rhythm, texture) without looking like buildings:
+
+| Shape | What you get |
+|---|---|
+| *Sinew* | crossing limbs that web into each other, laced with fine strands |
+| *Blades* | folded blades sweeping round a spine in overlapping wings |
+| *Pores* | a billowing skin with tilted mouths and drifts of small holes |
+| *Sweeps* | twisting shells between scooped hollows, lined with contours |
+| *Ribs* | a cage of thin ribs whose edge rolls like a wave |
+| *Carved* | a leaning monolith cut into ever smaller recesses, with board marks |
+| *Stacked* | tilted blocks of all sizes wedged around a core |
+| *Strata* | flowing layers, each with its own outline |
+
+They share the same sliders: count, thickness, openness, reach (how far parts
+lean, twist or fling out), variation (how much the seed changes), detail and
+blend. **Surprise me** picks a random shape, settings and seed in one go.
+
+The finest detail needs a fine mesh: preview at 1 mm and export at 0.5 mm.
+Ribs, blades and small holes are only a few millimetres across by default,
+which is thin for casting; raise *thickness* if you plan to pour concrete.
 
 ![Lattice patterns](docs/lattices.png)
 
@@ -57,11 +81,12 @@ cargo run --release -p stg-app
 ```
 
 The first build takes a few minutes; after that it starts instantly. To open
-a saved shape directly: `cargo run --release -p stg-app -- examples/tendrils.toml`
+a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.toml`
 (the `.toml` saved next to every export works too).
 
 - **New shape** (or Space) picks a random seed and generates. **Regenerate**
   (or R) rebuilds with the same seed.
+- **Surprise me** (or B) picks a random sculpted shape with random settings.
 - With **Live** ticked, every slider change regenerates straight away.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
@@ -87,6 +112,9 @@ More examples:
 # Five variations, seeds 20 to 24
 cargo run --release -p stg-cli -- generate -s 20 -n 5 -p -o variants/stand.3mf
 
+# Ten random sculpted shapes: shape and settings both come from the seed
+cargo run --release -p stg-cli -- generate --random -n 10 -p -o random/shape.3mf
+
 # Your own parameters; start from the defaults
 cargo run --release -p stg-cli -- example-config > my-stand.toml
 cargo run --release -p stg-cli -- generate -c my-stand.toml -p -o my-stand.3mf
@@ -105,9 +133,10 @@ default.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.
-- **`style`**: what fills the space, with `kind` = `strands`, `tendrils`,
-  `brutalist` or `lattice`. See `examples/` for each one's settings; the field comments in
-  `crates/stg-core/src/styles.rs` and `lattice.rs` describe them all.
+- **`style`**: what fills the space, with `kind` = `strands`, `brutalist`,
+  `lattice` or `sculpture`. See `examples/` for each one's settings; the
+  field comments in `styles.rs`, `lattice.rs` and `sculpture.rs` under
+  `crates/stg-core/src/` describe them all.
 - **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
   `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
 - **`sharp_edges`**: crisp hard edges when meshing (default true).

@@ -7,6 +7,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::lattice::{Sheet, Struts};
+use crate::sculpture::{Blade, Grain, Plate, Prism, Shell, Strata, Tilted, Tube, Warp};
 use crate::section::Profile;
 use crate::weathering::WeatherField;
 
@@ -102,6 +103,24 @@ pub enum Node {
     Struts(Box<Struts>),
     /// A thickened periodic surface (see [`crate::lattice`]).
     Sheet(Box<Sheet>),
+    /// A lofted body with oval openings (see [`crate::sculpture`]).
+    Shell(Box<Shell>),
+    /// A long arched leaf (see [`crate::sculpture`]).
+    Blade(Box<Blade>),
+    /// A slab of any outline (see [`crate::sculpture`]).
+    Plate(Box<Plate>),
+    /// A body sliced into layers (see [`crate::sculpture`]).
+    Strata(Box<Strata>),
+    /// A rigidly turned and moved shape (see [`crate::sculpture`]).
+    Tilted(Box<Tilted>),
+    /// A twisted, swaying shape (see [`crate::sculpture`]).
+    Warp(Box<Warp>),
+    /// Fine lines cut into a shape (see [`crate::sculpture`]).
+    Grain(Box<Grain>),
+    /// A bent round bar (see [`crate::sculpture`]).
+    Tube(Box<Tube>),
+    /// A vertical outline with a width (see [`crate::sculpture`]).
+    Prism(Box<Prism>),
     /// Weathering applied to `base` (only ever removes material).
     Weather {
         base: Box<Node>,
@@ -212,6 +231,15 @@ impl Node {
             }
             Node::Struts(s) => s.eval(p),
             Node::Sheet(s) => s.eval(p),
+            Node::Shell(s) => s.eval(p),
+            Node::Blade(b) => b.eval(p),
+            Node::Prism(q) => q.eval(p),
+            Node::Tube(t) => t.eval(p),
+            Node::Plate(n) => n.eval(p),
+            Node::Strata(n) => n.eval(p),
+            Node::Tilted(n) => n.eval(p),
+            Node::Warp(n) => n.eval(p),
+            Node::Grain(n) => n.eval(p),
             Node::Weather { base, field } => field.apply(base.eval(p), p),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
@@ -262,6 +290,23 @@ impl Node {
                 (b.0.max(-c.1), b.1.max(-c.0))
             }
             Node::Sheet(s) => s.range(p),
+            Node::Shell(s) => s.range(p),
+            Node::Blade(b) => b.range(p),
+            Node::Tube(t) => t.range(p),
+            Node::Strata(n) => n.range(p),
+            Node::Tilted(n) => n.range(p),
+            Node::Warp(n) => n.range(p),
+            Node::Grain(n) => n.range(p),
+            Node::Union { children, bounds } => {
+                let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
+                for (c, b) in children.iter().zip(bounds) {
+                    if b.distance(p) < hi {
+                        let r = c.bound_range(p);
+                        (lo, hi) = (lo.min(r.0), hi.min(r.1));
+                    }
+                }
+                (lo, hi)
+            }
             Node::SmoothUnion {
                 children,
                 bounds,
@@ -314,6 +359,15 @@ impl Node {
             }
             Node::Struts(s) => s.bounds(),
             Node::Sheet(s) => s.bounds(),
+            Node::Shell(s) => s.bounds(),
+            Node::Blade(b) => b.bounds(),
+            Node::Prism(q) => q.bounds(),
+            Node::Tube(t) => t.bounds(),
+            Node::Plate(n) => n.bounds(),
+            Node::Strata(n) => n.bounds(),
+            Node::Tilted(n) => n.bounds(),
+            Node::Warp(n) => n.bounds(),
+            Node::Grain(n) => n.bounds(),
             Node::Weather { base, .. } => base.bounds(),
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))

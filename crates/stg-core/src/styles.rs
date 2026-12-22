@@ -55,7 +55,7 @@ impl Default for Strands {
     }
 }
 
-/// The shared shape of a strand or stem: a cubic Bézier from plate to plate
+/// The shared shape of a strand: a cubic Bézier from plate to plate
 /// with sideways wiggles that fade out at both ends.
 struct Curve {
     p: [Vec3; 4],
@@ -77,11 +77,6 @@ impl Curve {
             0.0,
         );
         b + w * self.wiggle * env
-    }
-
-    fn tangent(&self, t: f32) -> Vec3 {
-        let (a, b) = ((t - 0.01).max(0.0), (t + 0.01).min(1.0));
-        (self.point(b) - self.point(a)).normalize_or(Vec3::Z)
     }
 }
 
@@ -176,153 +171,6 @@ fn anchor(section: &Section, angle: f32, fraction: f32, radius: f32) -> Vec2 {
     section.point_at(angle, fraction.min(max_frac))
 }
 
-// ---------------------------------------------------------------- tendrils
-
-/// Vine-like stems from plate to plate, with side branches that end in curls.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Tendrils {
-    /// Number of main stems.
-    pub stems: u32,
-    /// Stem radius at the bottom plate, mm.
-    pub radius_bottom: f32,
-    /// Stem radius at the top plate, mm.
-    pub radius_top: f32,
-    /// How far stems bow sideways, mm.
-    pub wander: f32,
-    /// Small waves along each stem, mm.
-    pub wiggle: f32,
-    /// Rotation around the centre from bottom to top, degrees.
-    pub twist_deg: f32,
-    /// Side branches per stem.
-    pub branches: u32,
-    /// Typical branch length before it curls, mm.
-    pub branch_length: f32,
-    /// Branch thickness as a fraction of the stem where it starts.
-    pub branch_ratio: f32,
-    /// Branch direction: -1 droops down, 0 level, 1 reaches up.
-    pub rise: f32,
-    /// Turns of the curl at each branch tip (0 = straight tips).
-    pub curl: f32,
-    /// Radius of the curls, mm.
-    pub curl_size: f32,
-    /// Thinnest allowed tip, mm. Keep it castable: 2.5 mm or more for concrete.
-    pub min_radius: f32,
-    /// Fillet where branches meet stems and plates, mm.
-    pub blend: f32,
-    /// Where stems attach: 0 = centre, 1 = plate edge.
-    pub spread: f32,
-}
-
-impl Default for Tendrils {
-    fn default() -> Self {
-        Self {
-            stems: 5,
-            radius_bottom: 8.0,
-            radius_top: 5.0,
-            wander: 20.0,
-            wiggle: 4.0,
-            twist_deg: 70.0,
-            branches: 3,
-            branch_length: 30.0,
-            branch_ratio: 0.6,
-            rise: 0.3,
-            curl: 0.9,
-            curl_size: 11.0,
-            min_radius: 2.5,
-            blend: 6.0,
-            spread: 0.7,
-        }
-    }
-}
-
-pub(crate) fn tendrils(p: &Params, s: &Tendrils, rng: &mut Rng) -> Vec<Node> {
-    let n = s.stems as usize;
-    let segs = 28;
-    let base_phase = rng.range(0.0, TAU);
-    let run = Run {
-        radius_bottom: s.radius_bottom,
-        radius_top: s.radius_top,
-        wander: s.wander,
-        wiggle: s.wiggle,
-        twist: s.twist_deg.to_radians(),
-        spread: s.spread,
-    };
-    let centre = (p.bottom.offset() + p.top.offset()) * 0.5;
-    let stem_r = |t: f32| s.radius_bottom + (s.radius_top - s.radius_bottom) * t;
-    let mut nodes = Vec::new();
-
-    for i in 0..n {
-        let mut r = rng.fork(i as u64 + 1);
-        let c = run_curve(p, &run, i, n, base_phase, &mut r);
-        tube(&mut nodes, segs, |t| c.point(t), stem_r);
-
-        let mut br = rng.fork(1000 + i as u64);
-        for b in 0..s.branches {
-            // Spread branches along the stem, avoiding the very ends.
-            let slot = (b as f32 + br.range(0.2, 0.8)) / s.branches as f32;
-            let t0 = 0.12 + 0.76 * slot;
-            let base = c.point(t0);
-            let along = c.tangent(t0);
-            // Head outward from the middle, with some randomness.
-            let out = (base.truncate() - centre).normalize_or(Vec2::X);
-            let out = rotate2(out, br.signed() * 1.1).extend(0.0);
-            let up = (s.rise + br.signed() * 0.25).clamp(-1.0, 1.0) * 0.9;
-            let mut dir = (out * (1.0 - up.abs()) + Vec3::Z * up).normalize_or(out);
-            let r0 = (stem_r(t0) * s.branch_ratio).max(s.min_radius);
-            let length = s.branch_length * br.range(0.6, 1.3);
-            let steps = 10;
-            let step = length / steps as f32;
-
-            // Grow: start a little inside the stem, bend randomly as we go.
-            let mut pts =
-                vec![base - (dir - along * along.dot(dir)).normalize_or(dir) * stem_r(t0) * 0.3];
-            let bend = Vec3::new(br.signed(), br.signed(), br.signed() * 0.5) * 0.18;
-            for _ in 0..steps {
-                dir = (dir + bend + Vec3::new(br.signed(), br.signed(), br.signed()) * 0.08)
-                    .normalize_or(dir);
-                pts.push(*pts.last().unwrap() + dir * step);
-            }
-
-            // Curl: a shrinking spiral that leaves the branch tangentially.
-            if s.curl > 0.0 {
-                let end = *pts.last().unwrap();
-                let side = dir.cross(Vec3::Z).normalize_or(Vec3::X);
-                let mut normal = side.cross(dir).normalize_or(Vec3::Z);
-                if br.f32() < 0.5 {
-                    normal = -normal; // curl up or down
-                }
-                // Keep the spiral open enough that its turns don't fuse
-                // together: at least ~3 tube widths across.
-                let rho0 = (s.curl_size * br.range(0.8, 1.2)).max(r0 * 3.0);
-                let centre_c = end + normal * rho0;
-                let turns = s.curl * br.range(0.8, 1.2);
-                let csteps = (turns * 14.0).ceil().max(4.0) as usize;
-                for k in 1..=csteps {
-                    let f = k as f32 / csteps as f32;
-                    let th = f * turns * TAU;
-                    let rho = rho0 * (1.0 - 0.45 * f);
-                    pts.push(centre_c + (dir * th.sin() - normal * th.cos()) * rho);
-                }
-            }
-
-            let total = pts.len() - 1;
-            let tip = s.min_radius.min(r0);
-            for (k, w) in pts.windows(2).enumerate() {
-                let (f0, f1) = (k as f32 / total as f32, (k + 1) as f32 / total as f32);
-                let rad = |f: f32| r0 + (tip - r0) * f;
-                nodes.push(Node::Capsule {
-                    a: w[0],
-                    b: w[1],
-                    ra: rad(f0),
-                    rb: rad(f1),
-                });
-            }
-        }
-    }
-    nodes
-}
-
 // ---------------------------------------------------------------- brutalist
 
 /// Stacked slabs on piers and fins, with chamfered edges and optional voids.
@@ -378,7 +226,7 @@ impl Default for Brutalist {
 }
 
 /// Half width and depth of a profile's footprint, for sizing slabs.
-fn half_extents(profile: &Profile) -> Vec2 {
+pub(crate) fn half_extents(profile: &Profile) -> Vec2 {
     match *profile {
         Profile::Circle { radius } => Vec2::splat(radius * 0.85),
         Profile::Rect { width, depth, .. } => Vec2::new(width, depth) * 0.5,
@@ -553,7 +401,7 @@ fn on_level(level: &Level, centre: Vec2, half: Vec2, rotation: f32) -> bool {
     local.x + ext.x <= level.half.x && local.y + ext.y <= level.half.y
 }
 
-fn cuboid(centre: Vec2, half: Vec2, z: (f32, f32), rotation: f32, chamfer: f32) -> Node {
+pub(crate) fn cuboid(centre: Vec2, half: Vec2, z: (f32, f32), rotation: f32, chamfer: f32) -> Node {
     let hz = (z.1 - z.0) * 0.5;
     let chamfer = chamfer.min(half.min_element()).min(hz).max(0.0);
     Node::Cuboid {

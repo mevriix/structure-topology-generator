@@ -16,11 +16,14 @@ pub fn render_png(mesh: &Mesh, size: u32, path: &Path) -> Result<()> {
     let b = mesh.bounds();
     let centre = b.center();
     let radius = (b.size().length() * 0.5).max(1e-3);
-    // Camera: rotate 35° about Z, tilt 25° down.
+    // Camera: rotate 35° about Z, tilt 20° down.
     let rot =
-        Mat3::from_rotation_x(-65f32.to_radians()) * Mat3::from_rotation_z(-35f32.to_radians());
+        Mat3::from_rotation_x(-70f32.to_radians()) * Mat3::from_rotation_z(-35f32.to_radians());
     let scale = 0.92 * (w.min(h) as f32 * 0.5) / radius;
-    let light = Vec3::new(-0.4, 0.5, 0.75).normalize();
+    // In view space (x right, y up, z towards the viewer): a key light from
+    // the upper left and a dim fill from the right, so side faces differ.
+    let key = Vec3::new(-0.62, 0.62, 0.48).normalize();
+    let fill = Vec3::new(0.8, 0.1, 0.6).normalize();
 
     let project = |p: Vec3| {
         let v = rot * (p - centre);
@@ -42,11 +45,11 @@ pub fn render_png(mesh: &Mesh, size: u32, path: &Path) -> Result<()> {
         if n.z <= 0.0 {
             continue; // back face
         }
-        let shade = 0.25 + 0.75 * n.dot(rot * light).max(0.0);
+        let shade = 0.14 + 0.78 * n.dot(key).max(0.0) + 0.24 * n.dot(fill).max(0.0);
         let colour = [
-            (150.0 * shade + 40.0) as u8,
-            (148.0 * shade + 38.0) as u8,
-            (140.0 * shade + 34.0) as u8,
+            (205.0 * shade + 12.0) as u8,
+            (202.0 * shade + 11.0) as u8,
+            (192.0 * shade + 10.0) as u8,
         ];
         let [a, b, c] = t.map(|i| screen[i as usize]);
         let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as usize;

@@ -329,7 +329,7 @@ fn struts(p: &Params, l: &Lattice, rng: &mut Rng) -> Vec<Strut> {
 
 /// Map `uv` in the square [-1, 1]² onto a plate, in the plate's own frame,
 /// turned by `turn`. The square's edge lands `inset` inside the outline.
-fn spread(s: &Section, uv: Vec2, turn: f32, inset: f32) -> Vec2 {
+pub(crate) fn spread(s: &Section, uv: Vec2, turn: f32, inset: f32) -> Vec2 {
     let m = uv.abs().max_element();
     if m == 0.0 {
         return Vec2::ZERO;
