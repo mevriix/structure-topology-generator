@@ -60,7 +60,7 @@ impl Pattern {
     }
 
     /// Cell width and height that suit this pattern at the default thickness:
-    /// open enough to see through and to pull mould pieces out of.
+    /// open enough to see through.
     pub fn suggested_cell(self) -> (f32, f32) {
         match self {
             Pattern::Cross => (45.0, 52.0),
@@ -546,8 +546,8 @@ impl Sheet {
         (surface, outline)
     }
 
-    /// Close to a true distance near the surface, so sheets and mould walls
-    /// come out at the thickness asked for.
+    /// Close to a true distance near the surface, so sheets come
+    /// out at the thickness asked for.
     pub fn eval(&self, p: Vec3) -> f32 {
         const H: f32 = 0.05;
         let (g, e) = self.raw(p);
@@ -606,8 +606,8 @@ mod tests {
         Lattice::new(pattern)
     }
 
-    /// Places where air would be caught while pouring. The mould is filled
-    /// upside down, so air rises towards Z = 0: a pocket is any patch of
+    /// Places where air would be caught if the shape is cast upside
+    /// down through the bottom plate, so air rises towards Z = 0: a pocket is any patch of
     /// concrete with nothing below it (in the shape's own frame).
     fn air_pockets(p: &Params, step: f32) -> usize {
         let shape = p.build().unwrap();
@@ -818,20 +818,6 @@ mod tests {
         ];
         for l in bad {
             assert!(params(l.clone()).validate().is_err(), "{l:?}");
-        }
-    }
-
-    #[test]
-    fn moulds_come_out_whole() {
-        for pattern in Pattern::ALL {
-            let mut p = params(with(pattern));
-            // A quarter-size stand keeps this quick.
-            p.height = 80.0;
-            p.bottom.profile = Profile::Circle { radius: 40.0 };
-            p.top.profile = Profile::Circle { radius: 40.0 };
-            p.mould.enabled = true;
-            let s = generate(&p).unwrap().stats;
-            assert_eq!(s.pieces, 1, "{pattern:?}");
         }
     }
 }

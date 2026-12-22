@@ -11,14 +11,13 @@ use stg_core::{Params, export, generate};
 mod preview;
 
 /// g/cm³, for rough weights.
-const PLA_DENSITY: f32 = 1.24;
 const CONCRETE_DENSITY: f32 = 2.4;
 
 #[derive(Parser)]
 #[command(
     name = "stg",
     version,
-    about = "Procedurally generate forms between fixed sections, for 3D-printed concrete moulds"
+    about = "Procedurally generate forms between fixed sections"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -48,9 +47,6 @@ enum Cmd {
         /// Also save a PNG preview next to the output.
         #[arg(short, long)]
         preview: bool,
-        /// Output the break-away mould instead of the shape.
-        #[arg(short, long)]
-        mould: bool,
     },
     /// Print the default parameters as TOML, as a starting point for a config.
     ExampleConfig,
@@ -66,7 +62,6 @@ fn main() -> Result<()> {
             resolution,
             out,
             preview,
-            mould,
         } => {
             let mut params = match &config {
                 Some(path) => {
@@ -76,9 +71,6 @@ fn main() -> Result<()> {
                 }
                 None => Params::default(),
             };
-            if mould {
-                params.mould.enabled = true;
-            }
             if let Some(r) = resolution {
                 params.resolution = r;
             }
@@ -124,17 +116,10 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
         "  size      {:.1} x {:.1} x {:.1} mm",
         size.x, size.y, size.z
     );
-    if params.mould.enabled {
-        println!(
-            "  mould     {:.0} cm³ of plastic (about {:.0} g of PLA)",
-            s.volume_cm3,
-            s.volume_cm3 * PLA_DENSITY
-        );
-    }
     println!(
         "  concrete  {:.0} cm³ (about {:.1} kg)",
-        s.concrete_cm3,
-        s.concrete_cm3 * CONCRETE_DENSITY / 1000.0
+        s.volume_cm3,
+        s.volume_cm3 * CONCRETE_DENSITY / 1000.0
     );
     println!(
         "  mesh      {} triangles at {:.2} mm voxels{}",

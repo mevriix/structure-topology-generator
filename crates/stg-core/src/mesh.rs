@@ -120,7 +120,7 @@ impl Mesh {
     }
 
     /// Number of separate pieces. More than one means the casting would come
-    /// out in several parts (or with a loose chunk floating in the mould).
+    /// out in several parts.
     pub fn components(&self) -> usize {
         self.piece_labels().1
     }
@@ -215,24 +215,6 @@ pub fn mesh_sdf(shape: &Node, settings: MeshSettings) -> MeshOutput {
         mesh: surface_nets(&grid, &values, settings.sharp.then_some(shape)),
         voxel: grid.voxel,
     }
-}
-
-/// Volume of a solid in mm³, by counting grid samples inside it. Cheaper
-/// than meshing; accurate to about a percent at a 1.5 mm voxel.
-pub fn solid_volume(shape: &Node, voxel: f32) -> f32 {
-    let grid = Grid::fit(
-        shape,
-        MeshSettings {
-            voxel,
-            max_points: 16_000_000,
-            sharp: false,
-        },
-    );
-    let inside = sample(shape, &grid)
-        .par_iter()
-        .filter(|&&d| d < 0.0)
-        .count();
-    inside as f32 * grid.voxel.powi(3)
 }
 
 struct Grid {
@@ -617,17 +599,6 @@ mod tests {
         for (v, n) in m.vertices.iter().zip(m.vertex_normals()) {
             assert!(n.dot((*v - c).normalize()) > 0.9);
         }
-    }
-
-    #[test]
-    fn solid_volume_estimate() {
-        let s = Node::Sphere {
-            center: Vec3::ZERO,
-            radius: 20.0,
-        };
-        let v = solid_volume(&s, 1.0);
-        let exact = 4.0 / 3.0 * PI * 8000.0;
-        assert!((v - exact).abs() / exact < 0.02, "{v} vs {exact}");
     }
 
     #[test]
