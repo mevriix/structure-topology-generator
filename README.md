@@ -98,8 +98,9 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   kind: fins for Ribs, leaves for Blades, layers for Strata, trusses for lattices
   and so on. For the arms you can set the **height up the sides**, slide them
   from the **corners** to the middle of the **sides**, and **fill along sides**
-  from single arms to a wall; the front stays clear. The app warns if a
-  speaker's weight would sit too close to the edge of the base.
+  from single arms to a wall; the front stays clear. Each side and foot is grown
+  from the seed, so none repeats: press **New shape** for a different set. The
+  app warns if a speaker's weight would sit too close to the edge of the base.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.

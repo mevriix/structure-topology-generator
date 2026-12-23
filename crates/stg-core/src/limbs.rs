@@ -1,4 +1,4 @@
-//! Feet and arms, each made the way its style makes everything else: fins for
+//! Feet, each made the way its style makes everything else: fins for
 //! ribs, leaves for blades, layers for strata, trusses for lattices and so on.
 //!
 //! [`crate::ends`] decides where a limb runs, as a [`Spine`]; this module
@@ -25,15 +25,11 @@ pub(crate) struct Spine {
     /// Half thickness and half width where the limb is fullest, mm.
     pub thick: f32,
     pub broad: f32,
-    /// Where an arm passes the rim, 0 to 1. Zero for feet, which are fullest
-    /// at the form.
-    rim: f32,
 }
 
 impl Spine {
-    /// `out` is the level direction the limb heads in. `rim` is the index of
-    /// the point where an arm passes the rim.
-    pub fn new(points: Vec<Vec3>, out: Vec2, rim: Option<usize>, thick: f32, broad: f32) -> Self {
+    /// `out` is the level direction the limb heads in.
+    pub fn new(points: Vec<Vec3>, out: Vec2, thick: f32, broad: f32) -> Self {
         let mut along = vec![0.0];
         for w in points.windows(2) {
             along.push(along[along.len() - 1] + w[0].distance(w[1]));
@@ -41,7 +37,6 @@ impl Spine {
         let total = along[along.len() - 1].max(1e-3);
         along.iter_mut().for_each(|a| *a /= total);
         Self {
-            rim: rim.map_or(0.0, |i| along[i]),
             points,
             along,
             side: Vec3::new(-out.y, out.x, 0.0),
@@ -49,10 +44,6 @@ impl Spine {
             thick,
             broad,
         }
-    }
-
-    fn is_arm(&self) -> bool {
-        self.rim > 0.0
     }
 
     fn length(&self) -> f32 {
@@ -69,8 +60,7 @@ impl Spine {
         self.points[k - 1].lerp(self.points[k], f)
     }
 
-    /// Direction the broad face looks in: away from the speaker for arms, up
-    /// for feet.
+    /// Direction the broad face looks in: up.
     fn face(&self, u: f32) -> Vec3 {
         let t = (self.at((u + 0.04).min(1.0)) - self.at((u - 0.04).max(0.0))).normalize_or(Vec3::Z);
         let n = self.side.cross(t);
@@ -81,13 +71,9 @@ impl Spine {
         }
     }
 
-    /// Fullness at `u`: greatest at the rim (or the form), least at the tip.
+    /// Fullness at `u`: greatest at the form, least at the tip.
     fn full(&self, u: f32) -> f32 {
-        if u < self.rim {
-            return 0.55 + 0.45 * u / self.rim;
-        }
-        let v = (u - self.rim) / (1.0 - self.rim).max(1e-3);
-        1.0 - 0.68 * v.powf(0.85)
+        1.0 - 0.68 * u.max(0.0).powf(0.85)
     }
 
     /// A bar between two places on the limb, moved by `shift(u)`.
@@ -161,7 +147,7 @@ fn strands(s: &Spine, r: &mut Rng) -> Vec<Node> {
                 false,
                 |u| {
                     let angle = a + turn * u;
-                    // Together in the form, loosest around the rim.
+                    // Together in the form, loosest just outside it.
                     let open = (u * 4.0).min(1.0) * s.full(u);
                     (s.side * angle.cos() + s.face(u) * angle.sin() * 0.45) * wide * open
                 },
@@ -241,16 +227,14 @@ fn sheet(s: &Spine, schwarz: bool, r: &mut Rng) -> Vec<Node> {
     );
     let cell = s.broad * 2.0;
     let wave = Vec3::new(r.range(0.0, TAU), r.range(0.0, TAU), r.range(0.0, TAU));
-    let bounds = body.bounds();
     vec![
-        Node::Curl(Box::new(Curl {
+        Node::Curl(Box::new(Curl::new(
             body,
             cell,
-            wall: s.thick * 0.65,
+            s.thick * 0.65,
             wave,
             schwarz,
-            bounds,
-        })),
+        ))),
         // A slim stem, so no scrap of sheet is left on its own.
         s.bar(
             (0.0, 0.97),
@@ -352,7 +336,7 @@ fn swept(s: &Spine, detail: f32, r: &mut Rng) -> Vec<Node> {
         18,
         Vec2::new(1.0, 0.5),
         false,
-        |u| s.side * lean * (PI * u).sin() * (u - s.rim * 0.6),
+        |u| s.side * lean * (PI * u).sin() * u,
         |u| s.broad * 1.25 * s.full(u),
     );
     let along = Vec3::new(0.25, 0.1, 1.0).normalize();
@@ -365,17 +349,16 @@ fn fins(s: &Spine, thickness: f32, r: &mut Rng) -> Vec<Node> {
     let pitch = thickness * 1.9;
     let each = ((s.broad * 1.3 / pitch).round() as i32).clamp(1, 4);
     let peak = r.signed() * 0.6;
-    let arm = s.is_arm();
     let mut out = Vec::new();
     let mut ends = Vec::new();
     for j in -each..=each {
         let x = j as f32;
         let off = (x - peak).abs() / (each as f32 + 0.6);
-        let end = 1.0 - (1.0 - s.rim) * 0.62 * off * off;
+        let end = 1.0 - 0.62 * off * off;
         ends.push(end);
         let spread = move |u: f32| {
-            // Feet fan out from the form; arms gather a little as they rise.
-            x * pitch * if arm { 1.0 - 0.12 * u } else { 0.75 + 0.6 * u }
+            // They fan out from the form.
+            x * pitch * (0.75 + 0.6 * u)
         };
         let deep = s.thick * 1.7;
         let thin = (thickness * 0.5 / deep).clamp(0.15, 0.6);
@@ -391,10 +374,10 @@ fn fins(s: &Spine, thickness: f32, r: &mut Rng) -> Vec<Node> {
     }
     // Thin shelves thread through them, like those in the form.
     let least = ends.iter().copied().fold(1.0, f32::min);
-    let low = if arm { s.rim * 0.5 } else { 0.12 };
+    let low = 0.12;
     for f in [0.0, 0.5, 0.9] {
         let u = low + (least - low) * f;
-        let reach = each as f32 * pitch * if arm { 1.0 } else { 0.75 + 0.6 * u };
+        let reach = each as f32 * pitch * (0.75 + 0.6 * u);
         let c = s.at(u);
         out.push(Node::Limb(Box::new(Limb::facing(
             vec![
@@ -422,14 +405,11 @@ fn steps(s: &Spine, u: (f32, f32), n: usize, wide: impl Fn(f32) -> f32) -> Vec<(
                 wide(f(k)).max(s.thick * 0.8),
                 d.z.abs() * 0.5 + s.thick * 0.6,
             );
+            // Solid down to the floor.
             let mut c = (a + b) * 0.5;
-            let mut half = half;
-            if !s.is_arm() {
-                // Feet are solid down to the floor.
-                let top = c.z + half.z;
-                half.z = top * 0.5;
-                c.z = top * 0.5;
-            }
+            let top = c.z + half.z;
+            let half = half.with_z(top * 0.5);
+            c.z = top * 0.5;
             (c, half)
         })
         .collect()
@@ -448,60 +428,21 @@ fn slab(s: &Spine, center: Vec3, half: Vec3, chamfer: f32) -> Node {
     }
 }
 
-/// Clean piers on corbels, and stepped buttresses.
+/// Stepped buttresses, each step narrower than the one it leans on.
 fn piers(s: &Spine, chamfer: f32, r: &mut Rng) -> Vec<Node> {
-    let mut out = Vec::new();
-    if !s.is_arm() {
-        // Three big steps, each narrower than the one it leans on.
-        for (c, h) in steps(s, (0.0, 1.0), 3, |u| s.broad * (1.0 - 0.55 * u)) {
-            out.push(slab(s, c, h, chamfer));
-        }
-        return out;
-    }
-    for (c, h) in steps(s, (0.0, s.rim), 3, |u| s.broad * (0.7 + 0.5 * u / s.rim)) {
-        out.push(slab(s, c, h, chamfer));
-    }
-    let (foot, tip) = (s.at(s.rim), s.at(1.0));
-    let rise = tip.z - foot.z;
-    // A tall pier with a shorter one against it, and a slab across both.
-    let way = r.signed().signum();
-    for (x, wide, high) in [(0.35, 0.5, 1.0), (-0.45, 0.42, r.range(0.45, 0.65))] {
-        let half = Vec3::new(s.thick, s.broad * wide, rise * high * 0.5 + s.thick * 0.5);
-        let c = foot + s.side * way * x * s.broad + Vec3::Z * (rise * high * 0.5);
-        out.push(slab(s, c, half, chamfer));
-    }
-    let c = foot + Vec3::Z * rise * 0.3 + s.out * s.thick * 0.5;
-    let half = Vec3::new(s.thick * 1.2, s.broad * 1.25, (rise * 0.06).max(2.0));
-    out.push(slab(s, c, half, chamfer));
-    out
+    let n = 2 + (r.next_u64() % 3) as usize;
+    steps(s, (0.0, 1.0), n, |u| s.broad * (1.0 - 0.55 * u))
+        .into_iter()
+        .map(|(c, h)| slab(s, c, h, chamfer))
+        .collect()
 }
 
 /// Stepped panels of all depths, with board marks.
 fn panels(s: &Spine, detail: f32, r: &mut Rng) -> Vec<Node> {
     let mut out = Vec::new();
-    let (to, n) = if s.is_arm() { (s.rim, 4) } else { (1.0, 6) };
-    for (c, mut h) in steps(s, (0.0, to), n, |u| s.broad * 1.3 * s.full(u)) {
-        h.y *= r.range(0.75, 1.15);
+    for (c, mut h) in steps(s, (0.0, 1.0), 6, |u| s.broad * 1.3 * s.full(u)) {
+        h.y *= r.range(0.6, 1.25);
         out.push(slab(s, c, h, 0.6));
-    }
-    if s.is_arm() {
-        let (foot, tip) = (s.at(s.rim), s.at(1.0));
-        let rise = tip.z - foot.z;
-        let columns = 5;
-        let wide = s.broad * 2.9 / columns as f32;
-        let peak = 1 + (r.next_u64() % 3) as i32;
-        for i in 0..columns {
-            let away = (i - peak).abs() as f32 / 3.0;
-            // Heights land on whole boards.
-            let high = rise * (1.0 - 0.8 * away.min(1.0) - 0.1 * r.f32() * away);
-            let high = (high / 7.0).round().max(1.0) * 7.0;
-            let high = high.min(rise);
-            let deep = s.thick * r.range(0.75, 1.35);
-            let x = (i as f32 + 0.5 - columns as f32 * 0.5) * wide;
-            let half = Vec3::new(deep, wide * 0.5 + 0.4, (high + s.thick) * 0.5);
-            let c = foot + s.side * x + s.out * (deep - s.thick) + Vec3::Z * (half.z - s.thick);
-            out.push(slab(s, c, half, 0.6));
-        }
     }
     let body = Node::union(out);
     vec![marks(body, Vec3::Z, 7.0, 0.5 + 0.5 * detail, 1.5, true, r)]
@@ -581,18 +522,8 @@ fn layers(s: &Spine, thickness: f32, r: &mut Rng) -> Vec<Node> {
         let c = s.at(u).with_z(z);
         let wavy = 1.0 + 0.22 * (phase + k as f32 * 1.9).sin();
         let wide = s.broad * 1.2 * s.full(u) * wavy;
-        let (a, b, radius) = if s.is_arm() && u >= s.rim {
-            let deep = s.thick * 1.25;
-            let w = s.side * (wide - deep * 0.5).max(0.0);
-            (c - w, c + w, deep)
-        } else {
-            // Reach out from the form as far as the spine has got.
-            (
-                root.with_z(z),
-                c,
-                wide.max(s.thick) * if s.is_arm() { 0.8 } else { 1.35 },
-            )
-        };
+        // Reach out from the form as far as the spine has got.
+        let (a, b, radius) = (root.with_z(z), c, wide.max(s.thick) * 1.35);
         let flat = (pitch * 0.36 / radius).min(1.0);
         out.push(Node::Limb(Box::new(Limb::level(a, b, radius, flat))));
     }
@@ -637,7 +568,7 @@ impl Limb {
     }
 
     /// A bar whose width lies along `side`.
-    fn facing(points: Vec<(Vec3, f32)>, aspect: Vec2, square: bool, side: Vec3) -> Self {
+    pub(crate) fn facing(points: Vec<(Vec3, f32)>, aspect: Vec2, square: bool, side: Vec3) -> Self {
         let sides = points
             .windows(2)
             .map(|w| {
@@ -747,6 +678,18 @@ pub struct Curl {
 }
 
 impl Curl {
+    pub(crate) fn new(body: Node, cell: f32, wall: f32, wave: Vec3, schwarz: bool) -> Self {
+        let bounds = body.bounds();
+        Self {
+            body,
+            cell,
+            wall,
+            wave,
+            schwarz,
+            bounds,
+        }
+    }
+
     pub fn eval(&self, p: Vec3) -> f32 {
         let k = TAU / self.cell;
         let q = p * k + self.wave;

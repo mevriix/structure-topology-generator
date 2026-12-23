@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::cradle::Flank;
 use crate::ends::{Extend, Skin};
 use crate::lattice::{Sheet, Struts};
 use crate::limbs::{Curl, Limb};
@@ -137,6 +138,8 @@ pub enum Node {
     Skin(Box<Skin>),
     /// A body filled with a curving sheet (see [`crate::limbs`]).
     Curl(Box<Curl>),
+    /// A curved sheet cut to an outline.
+    Flank(Box<Flank>),
     /// A bent bar of any section (see [`crate::limbs`]).
     Limb(Box<Limb>),
     /// Infinite slab between two heights; used to trim parts flat.
@@ -258,6 +261,7 @@ impl Node {
             Node::Limb(n) => n.eval(p),
             Node::Skin(n) => n.eval(p),
             Node::Curl(n) => n.eval(p),
+            Node::Flank(n) => n.eval(p),
             Node::Weather { base, field } => field.apply(base.eval(p), p),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
@@ -319,6 +323,7 @@ impl Node {
             Node::Extend(n) => n.range(p),
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range(p),
+            Node::Flank(n) => n.range(p),
             Node::Union { children, bounds } => {
                 let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
                 for (c, b) in children.iter().zip(bounds) {
@@ -395,6 +400,7 @@ impl Node {
             Node::Limb(n) => n.bounds(),
             Node::Skin(n) => n.bounds(),
             Node::Curl(n) => n.bounds(),
+            Node::Flank(n) => n.bounds(),
             Node::Weather { base, .. } => base.bounds(),
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))

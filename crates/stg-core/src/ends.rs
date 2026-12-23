@@ -19,6 +19,7 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::cradle::{self, Seat};
 use crate::generator::{Params, Style};
 use crate::lattice::{Pattern, spread};
 use crate::limbs::{Limb, Spine, dress};
@@ -201,10 +202,10 @@ impl Look {
 }
 
 /// Points inside the form at one height.
-struct Layer(Vec<Vec3>);
+pub(crate) struct Layer(Vec<Vec3>);
 
 impl Layer {
-    fn new(form: &Node, z: f32) -> Self {
+    pub(crate) fn new(form: &Node, z: f32) -> Self {
         let b = form.bounds();
         let size = b.size().truncate();
         let step = (size.max_element() / 60.0).max(3.0);
@@ -225,7 +226,7 @@ impl Layer {
         Self(if deep.is_empty() { any } else { deep })
     }
 
-    fn nearest(&self, to: Vec2) -> Option<Vec3> {
+    pub(crate) fn nearest(&self, to: Vec2) -> Option<Vec3> {
         let far = |q: &Vec3| q.truncate().distance_squared(to);
         self.0
             .iter()
@@ -294,7 +295,7 @@ fn landings(form: &Node, z: f32, spacing: f32) -> Vec<(Vec2, usize)> {
 
 /// Pairs worth joining: those with no third point closer to both. This always
 /// links everything up, without crossings, and looks like veins.
-fn web(nodes: &[(Vec2, usize)]) -> Vec<(usize, usize)> {
+pub(crate) fn web(nodes: &[(Vec2, usize)]) -> Vec<(usize, usize)> {
     let d = |a: usize, b: usize| {
         if nodes[a].1 == nodes[b].1 {
             0.0
@@ -316,104 +317,13 @@ fn web(nodes: &[(Vec2, usize)]) -> Vec<(usize, usize)> {
 
 /// Point at `uv` in the square [-1, 1]² mapped onto a section, with the
 /// square's edge landing `out` mm beyond the outline.
-fn on_section(s: &Section, uv: Vec2, out: f32) -> Vec2 {
+pub(crate) fn on_section(s: &Section, uv: Vec2, out: f32) -> Vec2 {
     s.offset() + rotate2(spread(s, uv, 0.0, -out), s.rotation())
 }
 
 fn on_square(angle: f32) -> Vec2 {
     let d = Vec2::from_angle(angle);
     d / d.abs().max_element()
-}
-
-/// One upright of the cradle.
-struct Arm {
-    /// Where it stands on the square.
-    uv: Vec2,
-    /// Height relative to the tallest it could be.
-    high: f32,
-    /// Whether another arm stands next to it, before and after along its side.
-    beside: [bool; 2],
-}
-
-/// Furthest from the middle of a side that arms stand.
-const CORNER: f32 = 0.86;
-
-/// Where arms stand on the square: down both sides and across the back,
-/// leaving the front of the speaker clear. `cover` fills in between them with
-/// more, about `pitch` mm apart, which grow as it goes up.
-fn arm_spots(s: &Section, pitch: f32) -> Vec<Arm> {
-    let f = &s.end;
-    let n = f.limbs;
-    let back = match n {
-        0 | 1 | 2 | 4 => n % 2,
-        3 | 5 => 1,
-        n => n - n / 3 * 2,
-    };
-    let side = (n - back) / 2;
-    let mut out = Vec::new();
-    for (n, from, along) in [
-        (side, Vec2::NEG_X, Vec2::Y),
-        (side, Vec2::X, Vec2::Y),
-        (back, Vec2::Y, Vec2::X),
-    ] {
-        if n == 0 {
-            continue;
-        }
-        let at = |t: f32| on_section(s, from + along * t, 0.0);
-        let unit = (at(CORNER).distance(at(-CORNER)) / (2.0 * CORNER)).max(1.0);
-        let pitch = pitch / unit;
-        // Moved to the middle, they still stand apart.
-        let close = (pitch * (n - 1) as f32 * 0.5).min(CORNER);
-        let half = CORNER + (close - CORNER) * f.place;
-        let mains: Vec<f32> = (0..n)
-            .map(|k| {
-                if n == 1 {
-                    0.0
-                } else {
-                    half * (2.0 * k as f32 / (n - 1) as f32 - 1.0)
-                }
-            })
-            .collect();
-        // (place along the side, distance to the nearest main arm)
-        let mut spots: Vec<(f32, f32)> = mains.iter().map(|t| (*t, 0.0)).collect();
-        if f.cover > 0.0 {
-            for w in mains.windows(2) {
-                let gap = w[1] - w[0];
-                let m = (gap / pitch).round() as usize;
-                spots.extend((1..m).map(|k| {
-                    let d = gap * k as f32 / m as f32;
-                    (w[0] + d, d.min(gap - d))
-                }));
-            }
-            for (t, way) in [(mains[0], -1.0), (mains[mains.len() - 1], 1.0)] {
-                let gap = CORNER - t * way;
-                let m = (gap / pitch).round() as usize;
-                spots.extend((1..=m).map(|k| {
-                    let d = gap * k as f32 / m as f32;
-                    (t + way * d, d)
-                }));
-            }
-        }
-        let far = spots.iter().map(|q| q.1).fold(0.0, f32::max);
-        let mut spots: Vec<(f32, f32)> = spots
-            .into_iter()
-            .map(|(t, d)| (t, ((pitch + far * f.cover - d) / pitch).clamp(0.0, 1.0)))
-            .filter(|q| q.1 > 0.1)
-            .collect();
-        spots.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let near = |a: usize, b: usize| (spots[a].0 - spots[b].0).abs() < pitch * 1.6;
-        for (k, &(t, high)) in spots.iter().enumerate() {
-            out.push(Arm {
-                uv: from + along * t,
-                high,
-                beside: [
-                    k > 0 && near(k - 1, k),
-                    k + 1 < spots.len() && near(k, k + 1),
-                ],
-            });
-        }
-    }
-    out
 }
 
 /// Replace the flowing ends' plates: carries `form` on through them and adds
@@ -559,32 +469,57 @@ fn feet(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<
     let n = f.limbs as usize;
     let base = if n == 4 { PI / 4.0 } else { PI / 2.0 };
     let rise = (f.rise * f.blend).min(p.gap() * 0.8);
-    let layer = Layer::new(form, z + rise);
     for i in 0..n {
-        let angle = base + TAU * (i as f32 + 0.14 * r.signed()) / n as f32;
-        let tip = on_section(s, on_square(angle), f.reach * f.blend);
+        let angle = base + TAU * (i as f32 + 0.24 * r.signed()) / n as f32;
+        let reach = f.reach * r.range(0.45, 1.0);
+        let tip = on_section(s, on_square(angle), reach * f.blend);
         nodes.push((tip, patches + i));
     }
     let mut knees = Vec::new();
     for (i, &(tip, _)) in nodes[patches..].iter().enumerate() {
+        let r = &mut r.fork(i as u64 + 1);
         let toe = tip.extend(lie * TIP);
-        let hold = s.offset().lerp(tip, 0.3);
-        let Some(root) = layer.nearest(hold) else {
+        // No two climb, spread or bend alike.
+        let climb = rise * r.range(0.5, 1.0);
+        let hold = s.offset().lerp(tip, r.range(0.2, 0.42));
+        let Some(root) = Layer::new(form, z + climb).nearest(hold) else {
             continue;
         };
-        // Sweeps out low, then turns up along the form.
         let run = toe - root;
+        let across = run.cross(Vec3::Z);
+        let bend = across * 0.22 * r.signed();
+        let (dip, flat) = (r.range(0.45, 0.8), r.range(0.8, 0.95));
+        // Sweeps out low, then turns up along the form.
         let line = curve([
             root,
-            root + run * Vec3::new(0.3, 0.3, 0.62),
-            root + run * Vec3::new(0.62, 0.62, 0.88),
+            root + run * Vec3::new(0.3, 0.3, dip) + bend * 0.5,
+            root + run * Vec3::new(0.62, 0.62, flat) + bend,
             toe,
         ]);
         knees.push(line[line.len() / 2]);
+        let size = r.range(0.72, 1.3) * f.growth();
+        let (thick, broad) = (thick * size.min(1.1), breadth(s) * size);
         let heading = run.truncate().normalize_or(Vec2::X);
-        let (thick, broad) = (thick * f.growth(), breadth(s) * f.growth());
-        let spine = Spine::new(line, heading, None, thick, broad);
-        out.extend(dress(p, &spine, &mut r.fork(i as u64 + 1)));
+        let fork = line[r.range(4.0, 8.0) as usize];
+        let spine = Spine::new(line, heading, thick, broad);
+        out.extend(dress(p, &spine, r));
+        // Some split into a second, smaller toe.
+        if r.f32() < 0.45 {
+            let way = r.signed().signum() * r.range(0.35, 0.7);
+            let turn = rotate2(tip - fork.truncate(), way) * r.range(0.55, 0.85);
+            // Always inside the reach of the first.
+            let toe = (fork.truncate() + turn).extend(toe.z);
+            let run = toe - fork;
+            let line = curve([
+                fork,
+                fork + run * Vec3::new(0.3, 0.3, 0.6),
+                fork + run * Vec3::new(0.65, 0.65, 0.9),
+                toe,
+            ]);
+            let heading = run.truncate().normalize_or(Vec2::X);
+            let spine = Spine::new(line, heading, thick * 0.8, broad * 0.62);
+            out.extend(dress(p, &spine, r));
+        }
     }
     // Bars from foot to foot, leaving openings under and over them.
     if webbed(p) && knees.len() > 2 {
@@ -648,84 +583,18 @@ fn arms(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<
     out.push(look.path((0..=rim).map(|i| (edge(i).extend(lie), thick * f.growth()))));
     out.extend(remains(s, bars, thick, p.height - s.thickness));
 
-    // Arms spring from the form well below, pass the rim and rise.
+    // The sides stand on the rim, and lean in to meet the form below it.
     let wide = thick.max(4.0) * f.growth();
-    let broad = breadth(s) * f.growth();
-    let stand = wide + CLEARANCE + 0.5;
-    let drop = (p.gap() * 0.35).min(60.0) * f.blend;
-    let layer = Layer::new(form, z - drop);
-    // Full height well before the plate has fully opened up.
-    let grown = f.rise * (f.blend * 2.0).min(1.0);
-    let spots = arm_spots(s, broad * 1.6);
-    // Uneven, but with the tallest exactly as tall as asked for.
-    let mut heights: Vec<f32> = spots.iter().map(|a| a.high * r.range(0.86, 1.0)).collect();
-    let tallest = heights.iter().copied().fold(1e-3, f32::max);
-    heights.iter_mut().for_each(|h| *h *= grown / tallest);
-    for (i, &Arm { uv, beside, .. }) in spots.iter().enumerate() {
-        let foot = on_section(s, uv, stand);
-        let heading = (foot - on_section(s, uv, 0.0)).normalize_or(Vec2::X);
-        let elbow = foot.extend(lie);
-        let rise = heights[i].max(1.0);
-        let root = layer.nearest(s.offset().lerp(foot, 0.4));
-        let mut line = match root {
-            Some(root) => {
-                let run = elbow - root;
-                curve([
-                    root,
-                    root + run * Vec3::new(0.25, 0.25, 0.45),
-                    root + run * Vec3::new(0.85, 0.85, 0.6),
-                    elbow,
-                ])
-            }
-            None => vec![elbow - Vec3::Z, elbow],
-        };
-        let hold = on_section(s, uv, 0.0).extend(lie);
-        out.push(look.path([(hold, wide), (elbow, wide * 1.2)]));
-        let passes = line.len() - 1;
-        line.extend((1..=10).map(|k| {
-            let u = k as f32 / 10.0;
-            let flare = on_section(s, uv, stand + f.reach * f.blend * u * u);
-            flare.extend(lie + (p.height + rise - lie) * u)
-        }));
-        let spine = Spine::new(line, heading, Some(passes), wide, broad);
-        out.extend(dress(p, &spine, &mut r.fork(i as u64 + 1)));
-        if !webbed(p) {
-            continue;
-        }
-        // Braces run down from the arm to the rim on either side, along the
-        // outline, and leave an eye-shaped opening beside it.
-        let along = if uv.y.abs() >= 1.0 { Vec2::X } else { Vec2::Y };
-        for (way, beside) in [(-1.0, beside[0]), (1.0, beside[1])] {
-            if beside {
-                continue;
-            }
-            let room = 0.95 - way * uv.dot(along);
-            let far = (0.6f32).min(room) * r.range(0.8, 1.0);
-            if far < 0.12 {
-                continue;
-            }
-            let from = r.range(0.45, 0.65) * rise + p.height - lie;
-            out.push(look.path((0..=8).map(|k| {
-                let u = k as f32 / 8.0;
-                let q = on_section(s, uv + along * way * far * u, stand * (1.0 - u * u));
-                let z = lie + from * (1.0 - u) * (1.0 - u);
-                (q.extend(z), wide * (0.45 + 0.5 * u))
-            })));
-        }
-        // Neighbours are tied together higher up, leaving eyes below.
-        if beside[1] {
-            let (next, up) = (spots[i + 1].uv, heights[i + 1].max(1.0));
-            let from = p.height - lie + rise * 0.42;
-            let to = p.height - lie + up * 0.42;
-            let sag = rise.min(up) * r.range(0.15, 0.3);
-            out.push(look.path((0..=8).map(|k| {
-                let u = k as f32 / 8.0;
-                let q = on_section(s, uv.lerp(next, u), stand);
-                let z = lie + from + (to - from) * u - sag * (PI * u).sin();
-                (q.extend(z), wide * (0.5 + 0.45 * (PI * u).sin()))
-            })));
-        }
-    }
+    let seat = Seat {
+        p,
+        form,
+        rim: lie,
+        slice: z,
+        stand: wide + CLEARANCE + 0.5,
+        thick: wide,
+        broad: breadth(s) * f.growth(),
+    };
+    out.extend(cradle::grow(&seat, r));
 }
 
 /// A plate with openings: only what lies within `near` of some web is left.
@@ -983,48 +852,12 @@ mod tests {
     }
 
     #[test]
-    fn arms_never_block_the_front() {
-        let mut s = flowing(Style::Strands(Strands::default())).top;
-        for n in 0..=12 {
-            for (place, cover) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.5)] {
-                s.end.limbs = n;
-                s.end.place = place;
-                s.end.cover = cover;
-                let spots = arm_spots(&s, 26.0);
-                assert!(spots.len() >= n as usize);
-                assert!(cover > 0.0 || spots.len() == n as usize);
-                assert!(spots.iter().all(|a| a.uv.y > -0.9), "{n}");
-            }
-        }
-    }
-
-    #[test]
-    fn arms_move_from_corners_to_sides_and_fill_them() {
-        let mut s = flowing(Style::Strands(Strands::default())).top;
-        let furthest = |s: &Section| {
-            let spots = arm_spots(s, 26.0);
-            spots.iter().map(|a| a.uv.y.abs()).fold(0.0, f32::max)
-        };
-        s.end.place = 0.0;
-        assert!(furthest(&s) > 0.8);
-        s.end.place = 1.0;
-        assert!(furthest(&s) < 0.3);
-        let mut last = 0.0;
-        for cover in [0.0, 0.1, 0.3, 0.6, 1.0] {
-            s.end.cover = cover;
-            let filled: f32 = arm_spots(&s, 26.0).iter().map(|a| a.high).sum();
-            assert!(filled > last, "{cover}");
-            last = filled;
-        }
-    }
-
-    #[test]
     fn arms_of_any_height_place_and_cover_work() {
         for (i, style) in styles().into_iter().enumerate() {
             for (rise, place, cover) in [(15.0, 0.0, 0.0), (90.0, 0.0, 1.0), (60.0, 1.0, 0.4)] {
                 let mut p = flowing(style.clone());
                 p.resolution = 2.5;
-                p.seed = i as u64 + 20;
+                p.seed = i as u64 * 3 + rise as u64;
                 p.top.end.rise = rise;
                 p.top.end.place = place;
                 p.top.end.cover = cover;
@@ -1041,6 +874,45 @@ mod tests {
                         assert!(g.shape.eval(q) > 0.0, "{name} blocks the speaker");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_seeds_or_arms_are_alike() {
+        // Height of the top edge along both sides, relative to the plate.
+        let skyline = |seed: u64| -> [Vec<f32>; 2] {
+            let mut p = flowing(Style::Sculpture(Sculpture::new(Shape::Sweeps)));
+            p.seed = seed;
+            p.top.end.cover = 1.0;
+            let shape = p.build().unwrap();
+            [-1.0, 1.0].map(|way| {
+                (-10..=10)
+                    .map(|k| {
+                        let solid = |z: i32| {
+                            (0..10).any(|d| {
+                                let x = way * (56.0 + d as f32);
+                                let y = k as f32 * 5.0;
+                                shape.eval(Vec3::new(x, y, p.height + z as f32)) < 0.0
+                            })
+                        };
+                        (0..70).rev().find(|z| solid(*z)).unwrap_or(0) as f32
+                    })
+                    .collect()
+            })
+        };
+        let apart = |a: &[f32], b: &[f32]| {
+            a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>() / a.len() as f32
+        };
+        let mut seen: Vec<Vec<f32>> = Vec::new();
+        for seed in 1..5 {
+            for side in skyline(seed) {
+                assert!(side.iter().any(|h| *h > 20.0));
+                for other in &seen {
+                    let back: Vec<f32> = side.iter().rev().copied().collect();
+                    assert!(apart(&side, other) > 3.0 && apart(&back, other) > 3.0);
+                }
+                seen.push(side);
             }
         }
     }
