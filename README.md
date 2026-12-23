@@ -92,10 +92,12 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   the top one. The form follows, and stays joined to both. If the plates would
   touch, the app says how far apart they need to be. Size, shape, thickness and
   rotation are set for each plate separately.
-- Each plate can be a **Flat plate** or **Flows with form**. A flowing bottom
-  runs to the floor and spreads into feet; a flowing top becomes an open cradle
-  with arms that rise around the speaker, sized to the speaker's base. The app
-  warns if a speaker's weight would sit too close to the edge of the base.
+- **flat ↔ blended**, for each plate: 0% is a flat plate. Moving it up opens the
+  plate into a web and grows feet at the bottom, and a cradle with arms around
+  the speaker at the top (sized to the speaker's base). Every style makes its own
+  kind: fins for Ribs, leaves for Blades, layers for Strata, trusses for lattices
+  and so on. The app warns if a speaker's weight would sit too close to the edge
+  of the base.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
@@ -147,8 +149,8 @@ default.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.
-  Add `end = { kind = "flowing", limbs = 4, rise = 60.0, reach = 3.0 }` to
-  replace a plate with feet or arms; see
+  Add `end = { blend = 1.0, limbs = 4, rise = 60.0, reach = 3.0 }` to turn a
+  plate into feet or arms; `blend` runs from 0 (flat) to 1. See
   [`examples/flowing.toml`](examples/flowing.toml).
 - **`style`**: what fills the space, with `kind` = `strands`, `brutalist`,
   `lattice` or `sculpture`. See `examples/` for each one's settings; the

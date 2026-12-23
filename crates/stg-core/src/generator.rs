@@ -51,7 +51,7 @@ impl Default for Params {
             height: 120.0,
             top_tilt_deg: [0.0, 0.0],
             bottom: Section {
-                end: End::Flat,
+                end: End::feet(0.0),
                 profile: Profile::Rect {
                     width: 150.0,
                     depth: 170.0,
@@ -62,7 +62,7 @@ impl Default for Params {
                 rotation_deg: 0.0,
             },
             top: Section {
-                end: End::Flat,
+                end: End::arms(0.0),
                 profile: Profile::Rect {
                     width: 130.0,
                     depth: 150.0,
@@ -201,7 +201,7 @@ impl Params {
     fn build_level(&self) -> Node {
         let mut rng = Rng::new(self.seed);
         // Flowing ends stand in for their plates.
-        let flowing = [&self.bottom, &self.top].map(|s| s.end.flow().is_some());
+        let flowing = [&self.bottom, &self.top].map(|s| !s.end.is_flat());
         let join = |form: Vec<Node>, blend: f32| {
             let mut parts = Vec::new();
             if !flowing[0] {

@@ -8,7 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::ends::{End, Flow};
+use stg_core::ends::End;
 use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Stats, Strands, Style};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
@@ -652,44 +652,43 @@ fn positions_ui(ui: &mut egui::Ui, p: &mut Params) -> bool {
     changed
 }
 
-/// Flat plate, or feet or arms that continue the form.
+/// How far a plate gives way to feet or arms that continue the form.
 fn end_ui(ui: &mut egui::Ui, end: &mut End, top: bool) -> bool {
     let mut changed = false;
-    let flows = end.flow().is_some();
-    ui.horizontal(|ui| {
-        if ui.selectable_label(!flows, "Flat plate").clicked() && flows {
-            *end = End::Flat;
-            changed = true;
-        }
-        let tip = if top {
-            "An open cradle with arms that rise around the speaker. The size below is the speaker's base."
-        } else {
-            "The form runs to the floor and spreads into feet"
-        };
-        if ui
-            .selectable_label(flows, "Flows with form")
-            .on_hover_text(tip)
-            .clicked()
-            && !flows
-        {
-            *end = End::Flowing(if top { Flow::arms() } else { Flow::feet() });
-            changed = true;
-        }
-    });
-    if let End::Flowing(f) = end {
+    let mut percent = end.blend * 100.0;
+    let tip = if top {
+        "0 is a flat plate. Higher opens it into a cradle, with arms that rise around the \
+         speaker. The size below is then the speaker's base."
+    } else {
+        "0 is a flat plate. Higher opens it up and grows feet out of the form."
+    };
+    if ui
+        .add(
+            egui::Slider::new(&mut percent, 0.0..=100.0)
+                .step_by(1.0)
+                .suffix("%")
+                .text(RichText::new("flat ↔ blended").strong()),
+        )
+        .on_hover_text(tip)
+        .changed()
+    {
+        end.blend = percent / 100.0;
+        changed = true;
+    }
+    if !end.is_flat() {
         let (limbs, rise, reach) = if top {
             ("arms", "arm height", "arm flare")
         } else {
             ("feet", "how high feet climb", "how far feet spread")
         };
         changed |= ui
-            .add(egui::Slider::new(&mut f.limbs, 0..=if top { 8 } else { 10 }).text(limbs))
+            .add(egui::Slider::new(&mut end.limbs, 0..=if top { 8 } else { 10 }).text(limbs))
             .changed();
         changed |= ui
-            .add(egui::Slider::new(&mut f.rise, 0.0..=150.0).text(rise))
+            .add(egui::Slider::new(&mut end.rise, 0.0..=150.0).text(rise))
             .changed();
         changed |= ui
-            .add(egui::Slider::new(&mut f.reach, 0.0..=60.0).text(reach))
+            .add(egui::Slider::new(&mut end.reach, 0.0..=60.0).text(reach))
             .changed();
     }
     changed

@@ -9,6 +9,7 @@ pub mod ends;
 pub mod export;
 pub mod generator;
 pub mod lattice;
+pub mod limbs;
 pub mod mesh;
 pub mod noise;
 pub mod pose;

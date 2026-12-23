@@ -5,8 +5,11 @@
 //! ties together every place it arrives, and limbs spread from it: tapering
 //! feet at the bottom, and at the top arms that rise around the speaker.
 //!
-//! The limbs borrow their character from the style, so a brutalist form gets
-//! straight square beams and a ribbed one gets thin upright fins.
+//! [`End::blend`] slides between the two: from a solid plate, through a plate
+//! that opens up while its limbs grow, to a fully open web.
+//!
+//! The limbs are made the way the style makes everything else; see
+//! [`crate::limbs`].
 //!
 //! Everything here is built between level plates; [`crate::pose`] tilts it.
 
@@ -18,25 +21,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::generator::{Params, Style};
 use crate::lattice::{Pattern, spread};
+use crate::limbs::{Limb, Spine, dress};
 use crate::rng::Rng;
 use crate::sculpture::Shape;
 use crate::sdf::{Aabb, Node, rotate2};
-use crate::section::Section;
+use crate::section::{Profile, Section};
 
 /// What the form ends in.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum End {
-    /// A solid plate.
-    #[default]
-    Flat,
-    /// An open web with feet or arms that continue the form.
-    Flowing(Flow),
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Flow {
+pub struct End {
+    /// 0 = a flat plate, 1 = fully blended into the form.
+    pub blend: f32,
     /// Feet at the bottom, arms at the top.
     pub limbs: u32,
     /// How far feet climb the form, or arms rise above the resting surface, mm.
@@ -45,42 +41,55 @@ pub struct Flow {
     pub reach: f32,
 }
 
-impl Flow {
-    pub fn feet() -> Self {
+impl End {
+    pub fn feet(blend: f32) -> Self {
         Self {
+            blend,
             limbs: 5,
-            rise: 40.0,
+            rise: 45.0,
             reach: 15.0,
         }
     }
 
-    pub fn arms() -> Self {
+    pub fn arms(blend: f32) -> Self {
         Self {
+            blend,
             limbs: 4,
             rise: 60.0,
             reach: 3.0,
         }
     }
-}
 
-impl Default for Flow {
-    fn default() -> Self {
-        Self::feet()
+    pub fn is_flat(&self) -> bool {
+        self.blend <= 0.0
+    }
+
+    /// Size of limbs and rim relative to fully grown ones.
+    fn growth(&self) -> f32 {
+        (self.blend / 0.35).clamp(0.4, 1.0)
     }
 }
 
-impl End {
-    pub fn flow(&self) -> Option<&Flow> {
-        match self {
-            End::Flat => None,
-            End::Flowing(f) => Some(f),
+impl Default for End {
+    fn default() -> Self {
+        Self {
+            blend: 0.0,
+            limbs: 4,
+            rise: 50.0,
+            reach: 5.0,
         }
     }
 }
 
 pub(crate) fn validate(p: &Params) -> Result<(), String> {
     for (name, s) in [("bottom", &p.bottom), ("top", &p.top)] {
-        let Some(f) = s.end.flow() else { continue };
+        let f = &s.end;
+        if !(0.0..=1.0).contains(&f.blend) {
+            return Err(format!("{name} blend must be between 0 and 1"));
+        }
+        if f.is_flat() {
+            continue;
+        }
         if f.limbs > 12 {
             return Err(format!("the {name} end can have at most 12 limbs"));
         }
@@ -333,20 +342,19 @@ fn arm_spots(n: u32) -> Vec<Vec2> {
 /// Replace the flowing ends' plates: carries `form` on through them and adds
 /// their webs and limbs.
 pub(crate) fn grow(p: &Params, form: Node) -> Node {
-    let mut r = Rng::new(p.seed).fork(0xE4D);
+    let r = Rng::new(p.seed).fork(0xE4D);
     let look = Look::of(p);
     let (z0, z1) = (p.bottom.thickness, p.height - p.top.thickness);
     let slice = SLICE.min((z1 - z0) * 0.25);
     let mut parts = Vec::new();
-    if let Some(f) = p.bottom.end.flow() {
-        feet(p, f, &form, z0 + slice, look, &mut r.fork(1), &mut parts);
+    if !p.bottom.end.is_flat() {
+        feet(p, &form, z0 + slice, look, &mut r.fork(1), &mut parts);
     }
-    if let Some(f) = p.top.end.flow() {
-        arms(p, f, &form, z1 - slice, look, &mut r.fork(2), &mut parts);
+    if !p.top.end.is_flat() {
+        arms(p, &form, z1 - slice, look, &mut r.fork(2), &mut parts);
     }
-    r.next_u64();
 
-    let open = (p.bottom.end.flow().is_some(), p.top.end.flow().is_some());
+    let open = (!p.bottom.end.is_flat(), !p.top.end.is_flat());
     let mut bounds = form.bounds();
     if open.0 {
         bounds.min.z = 0.0;
@@ -375,13 +383,15 @@ pub(crate) fn grow(p: &Params, form: Node) -> Node {
 
 /// The space the speaker takes up above a flowing top, to be kept clear.
 pub(crate) fn speaker(p: &Params) -> Option<Node> {
-    let f = p.top.end.flow()?;
+    if p.top.end.is_flat() {
+        return None;
+    }
     Some(Node::Extrusion {
         profile: p.top.profile.grown(CLEARANCE),
         offset: p.top.offset(),
         rotation: p.top.rotation(),
         z0: p.height,
-        z1: p.height + f.rise + 100.0,
+        z1: p.height + p.top.end.rise + 100.0,
     })
 }
 
@@ -413,8 +423,57 @@ fn weave(
         .collect()
 }
 
-fn feet(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<Node>) {
+/// What the plate leaves behind as it opens up: whatever lies near the web.
+fn remains(s: &Section, web: Vec<(Vec2, Vec2)>, thick: f32, z0: f32) -> Option<Node> {
+    let near = 90.0 * (1.0 - s.end.blend).powi(3);
+    if near < 0.3 {
+        return None;
+    }
+    let reach = s.profile.circumradius();
+    Some(Node::Skin(Box::new(Skin {
+        profile: s.profile.clone(),
+        offset: s.offset(),
+        rotation: s.rotation(),
+        web,
+        near: near + thick * 0.5,
+        z: (z0, z0 + s.thickness),
+        bounds: Aabb::new(
+            (s.offset() - reach).extend(z0),
+            (s.offset() + reach).extend(z0 + s.thickness),
+        ),
+    })))
+}
+
+/// Whether neighbouring limbs are tied together by webs, as sinews are.
+fn webbed(p: &Params) -> bool {
+    match &p.style {
+        Style::Strands(_) => true,
+        Style::Sculpture(a) => a.shape == Shape::Sinew,
+        _ => false,
+    }
+}
+
+/// Points along a cubic Bézier curve.
+fn curve([a, b, c, d]: [Vec3; 4]) -> Vec<Vec3> {
+    let n = 14;
+    (0..=n)
+        .map(|k| {
+            let u = k as f32 / n as f32;
+            let w = 1.0 - u;
+            a * w * w * w + b * 3.0 * w * w * u + c * 3.0 * w * u * u + d * u * u * u
+        })
+        .collect()
+}
+
+/// Half width of a limb at its fullest, so that neighbours keep apart.
+fn breadth(s: &Section) -> f32 {
+    let crowd = (5.0 / s.end.limbs.max(1) as f32).min(1.0);
+    (s.profile.inradius() * 0.3).clamp(7.0, 19.0) * crowd.max(0.5)
+}
+
+fn feet(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<Node>) {
     let s = &p.bottom;
+    let f = &s.end;
     let thick = s.thickness * 0.55;
     // Bars sit a little low, so the floor cuts them a flat sole.
     let lie = thick * look.aspect.y * 0.8;
@@ -422,40 +481,36 @@ fn feet(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out:
     let patches = nodes.len();
     let n = f.limbs as usize;
     let base = if n == 4 { PI / 4.0 } else { PI / 2.0 };
-    let rise = f.rise.min(p.gap() * 0.8);
+    let rise = (f.rise * f.blend).min(p.gap() * 0.8);
     let layer = Layer::new(form, z + rise);
-    let tips: Vec<Vec2> = (0..n)
-        .map(|i| {
-            let angle = base + TAU * (i as f32 + 0.14 * r.signed()) / n as f32;
-            on_section(s, on_square(angle), f.reach)
-        })
-        .collect();
+    for i in 0..n {
+        let angle = base + TAU * (i as f32 + 0.14 * r.signed()) / n as f32;
+        let tip = on_section(s, on_square(angle), f.reach * f.blend);
+        nodes.push((tip, patches + i));
+    }
     let mut knees = Vec::new();
-    for (i, tip) in tips.iter().enumerate() {
-        nodes.push((*tip, patches + i));
+    for (i, &(tip, _)) in nodes[patches..].iter().enumerate() {
         let toe = tip.extend(lie * TIP);
-        let hold = s.offset().lerp(*tip, 0.3);
+        let hold = s.offset().lerp(tip, 0.3);
         let Some(root) = layer.nearest(hold) else {
             continue;
         };
         // Sweeps out low, then turns up along the form.
         let run = toe - root;
-        let knee = root + run * Vec3::new(0.3, 0.3, 0.62);
-        let ankle = root + run * Vec3::new(0.62, 0.62, 0.88);
-        let curve = [root, knee, ankle, toe];
-        out.push(look.limb(curve, (thick * 1.5, thick * TIP)));
-        knees.push(
-            (root + run * 0.5).truncate().extend(0.0)
-                + Vec3::Z
-                    * if look.segments == 1 {
-                        root.z + run.z * 0.5
-                    } else {
-                        (root.z + 3.0 * knee.z + 3.0 * ankle.z + toe.z) / 8.0
-                    },
-        );
+        let line = curve([
+            root,
+            root + run * Vec3::new(0.3, 0.3, 0.62),
+            root + run * Vec3::new(0.62, 0.62, 0.88),
+            toe,
+        ]);
+        knees.push(line[line.len() / 2]);
+        let heading = run.truncate().normalize_or(Vec2::X);
+        let (thick, broad) = (thick * f.growth(), breadth(s) * f.growth());
+        let spine = Spine::new(line, heading, None, thick, broad);
+        out.extend(dress(p, &spine, &mut r.fork(i as u64 + 1)));
     }
     // Bars from foot to foot, leaving openings under and over them.
-    if knees.len() > 2 {
+    if webbed(p) && knees.len() > 2 {
         for i in 0..knees.len() {
             let (a, b) = (knees[i], knees[(i + 1) % knees.len()]);
             let sag = Vec3::new(0.0, 0.0, -0.25 * a.z.min(b.z));
@@ -468,11 +523,23 @@ fn feet(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out:
             ));
         }
     }
+    let bars = lines(&nodes);
+    out.extend(remains(s, bars, thick, 0.0));
     out.extend(weave(&nodes, patches, lie, thick, look, r));
 }
 
-fn arms(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<Node>) {
+/// The web between `nodes` as pairs of points, plus each point by itself.
+fn lines(nodes: &[(Vec2, usize)]) -> Vec<(Vec2, Vec2)> {
+    web(nodes)
+        .into_iter()
+        .map(|(i, j)| (nodes[i].0, nodes[j].0))
+        .chain(nodes.iter().map(|n| (n.0, n.0)))
+        .collect()
+}
+
+fn arms(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<Node>) {
     let s = &p.top;
+    let f = &s.end;
     let thick = s.thickness * 0.55;
     // Bars reach a little above the resting surface, which cuts them flat.
     let lie = p.height - thick * look.aspect.y * 0.8;
@@ -486,6 +553,7 @@ fn arms(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out:
         nodes.push((on_section(s, uv, 0.0), patches));
     }
     out.extend(weave(&nodes, nodes.len(), lie, thick, look, r));
+    let mut bars = lines(&nodes);
     // But make sure the rim is held up all round, not just where it's nearest.
     for &(rim, _) in nodes[patches..].iter().step_by(2) {
         let near = nodes[..patches]
@@ -493,52 +561,53 @@ fn arms(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out:
             .min_by(|a, b| a.0.distance(rim).total_cmp(&b.0.distance(rim)));
         if let Some(&(q, _)) = near {
             let (a, b) = (q.extend(lie), rim.extend(lie));
+            bars.push((q, rim));
             out.push(look.limb([a, a.lerp(b, 0.33), a.lerp(b, 0.67), b], (thick, thick)));
         }
     }
     let rim = 72;
-    out.push(look.path((0..=rim).map(|i| {
-        let uv = on_square(TAU * (i % rim) as f32 / rim as f32);
-        (on_section(s, uv, 0.0).extend(lie), thick)
-    })));
+    let edge = |i: usize| on_section(s, on_square(TAU * (i % rim) as f32 / rim as f32), 0.0);
+    bars.extend((0..rim / 4).map(|i| (edge(i * 4), edge(i * 4 + 4))));
+    out.push(look.path((0..=rim).map(|i| (edge(i).extend(lie), thick * f.growth()))));
+    out.extend(remains(s, bars, thick, p.height - s.thickness));
 
     // Arms spring from the form well below, pass the rim and rise.
-    let wide = thick.max(4.0);
-    let stand = wide * look.aspect.y.max(if look.square { 1.0 } else { 0.0 }) + CLEARANCE;
-    let drop = (p.gap() * 0.35).min(60.0);
+    let wide = thick.max(4.0) * f.growth();
+    let broad = breadth(s) * f.growth();
+    let stand = wide + CLEARANCE + 0.5;
+    let drop = (p.gap() * 0.35).min(60.0) * f.blend;
     let layer = Layer::new(form, z - drop);
-    for uv in arm_spots(f.limbs) {
+    for (i, uv) in arm_spots(f.limbs).into_iter().enumerate() {
         let foot = on_section(s, uv, stand);
+        let heading = (foot - on_section(s, uv, 0.0)).normalize_or(Vec2::X);
         let elbow = foot.extend(lie);
-        let rise = f.rise * r.range(0.86, 1.0);
-        if let Some(root) = layer.nearest(s.offset().lerp(foot, 0.4)) {
-            let run = elbow - root;
-            out.push(look.limb(
-                [
+        let rise = (f.rise * f.blend * r.range(0.86, 1.0)).max(1.0);
+        let root = layer.nearest(s.offset().lerp(foot, 0.4));
+        let mut line = match root {
+            Some(root) => {
+                let run = elbow - root;
+                curve([
                     root,
                     root + run * Vec3::new(0.25, 0.25, 0.45),
                     root + run * Vec3::new(0.85, 0.85, 0.6),
                     elbow,
-                ],
-                (wide * 1.2, wide * 1.4),
-            ));
-        }
+                ])
+            }
+            None => vec![elbow - Vec3::Z, elbow],
+        };
         let hold = on_section(s, uv, 0.0).extend(lie);
-        out.push(look.path([(hold, wide), (elbow, wide * 1.4)]));
-        if rise < 1.0 {
+        out.push(look.path([(hold, wide), (elbow, wide * 1.2)]));
+        let passes = line.len() - 1;
+        line.extend((1..=10).map(|k| {
+            let u = k as f32 / 10.0;
+            let flare = on_section(s, uv, stand + f.reach * f.blend * u * u);
+            flare.extend(lie + (p.height + rise - lie) * u)
+        }));
+        let spine = Spine::new(line, heading, Some(passes), wide, broad);
+        out.extend(dress(p, &spine, &mut r.fork(i as u64 + 1)));
+        if !webbed(p) {
             continue;
         }
-        let tip = on_section(s, uv, stand + f.reach).extend(p.height + rise);
-        let up = |u: f32| elbow.lerp(tip, u);
-        let bent = |u: f32| {
-            let flare = on_section(s, uv, stand + f.reach * u * u);
-            flare.extend(up(u).z)
-        };
-        let steps = look.segments;
-        out.push(look.path((0..=steps).map(|k| {
-            let u = k as f32 / steps as f32;
-            (bent(u), wide * (1.4 - 0.6 * u))
-        })));
         // Braces run down from the arm to the rim on either side, along the
         // outline, and leave an eye-shaped opening beside it.
         let along = if uv.y.abs() >= 1.0 { Vec2::X } else { Vec2::Y };
@@ -549,20 +618,50 @@ fn arms(p: &Params, f: &Flow, form: &Node, z: f32, look: Look, r: &mut Rng, out:
                 continue;
             }
             let from = r.range(0.45, 0.65) * rise + p.height - lie;
-            let steps = if look.square { 1 } else { 8 };
-            out.push(look.path((0..=steps).map(|k| {
-                let u = k as f32 / steps as f32;
+            out.push(look.path((0..=8).map(|k| {
+                let u = k as f32 / 8.0;
                 let q = on_section(s, uv + along * way * far * u, stand * (1.0 - u * u));
-                let z = lie
-                    + from
-                        * if steps == 1 {
-                            1.0 - u
-                        } else {
-                            (1.0 - u) * (1.0 - u)
-                        };
+                let z = lie + from * (1.0 - u) * (1.0 - u);
                 (q.extend(z), wide * (0.45 + 0.5 * u))
             })));
         }
+    }
+}
+
+/// A plate with openings: only what lies within `near` of some web is left.
+#[derive(Clone, Debug)]
+pub struct Skin {
+    profile: Profile,
+    offset: Vec2,
+    rotation: f32,
+    web: Vec<(Vec2, Vec2)>,
+    near: f32,
+    z: (f32, f32),
+    bounds: Aabb,
+}
+
+impl Skin {
+    pub fn eval(&self, p: Vec3) -> f32 {
+        let q = p.truncate();
+        let plate = self.profile.sdf(rotate2(q - self.offset, -self.rotation));
+        let web = self
+            .web
+            .iter()
+            .map(|&(a, b)| {
+                let (w, e) = (q - a, b - a);
+                let t = (w.dot(e) / e.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (w - e * t).length_squared()
+            })
+            .fold(f32::INFINITY, f32::min)
+            .sqrt();
+        let flat = plate.max(web - self.near);
+        let up = (self.z.0 - p.z).max(p.z - self.z.1);
+        let d = Vec2::new(flat, up);
+        d.max(Vec2::ZERO).length() + d.max_element().min(0.0)
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
     }
 }
 
@@ -599,97 +698,11 @@ impl Extend {
     }
 }
 
-/// A bent, tapering bar with an oval or square section.
-#[derive(Clone, Debug)]
-pub struct Limb {
-    points: Vec<(Vec3, f32)>,
-    /// Level direction across each piece.
-    sides: Vec<Vec3>,
-    aspect: Vec2,
-    square: bool,
-    /// Fastest the distance can change.
-    steepest: f32,
-    bounds: Aabb,
-}
-
-impl Limb {
-    fn new(points: Vec<(Vec3, f32)>, aspect: Vec2, square: bool) -> Self {
-        let pairs = || points.windows(2).map(|w| (w[0], w[1]));
-        let (first, last) = (points[0].0, points[points.len() - 1].0);
-        // Upright pieces face the way the limb as a whole leans.
-        let lean = (last - first).cross(Vec3::Z).normalize_or(Vec3::X);
-        let sides = pairs()
-            .map(|((a, _), (b, _))| {
-                let t = (b - a).normalize_or(Vec3::Z);
-                let level = t.cross(Vec3::Z);
-                if level.length() > 0.2 {
-                    level.normalize()
-                } else {
-                    (lean - t * lean.dot(t)).normalize_or(Vec3::X)
-                }
-            })
-            .collect();
-        let taper = pairs()
-            .map(|((a, ra), (b, rb))| (rb - ra).abs() / a.distance(b).max(1e-3))
-            .fold(0.0, f32::max);
-        // Corners of a square section stick out furthest.
-        let grow = aspect.max_element() * if square { 1.75 } else { 1.0 };
-        let bounds = points.iter().fold(Aabb::EMPTY, |b, &(p, r)| {
-            b.union(Aabb::new(p, p).expand(r * grow))
-        });
-        Self {
-            sides,
-            aspect,
-            square,
-            steepest: 1.0 + taper * aspect.max_element(),
-            bounds,
-            points,
-        }
-    }
-
-    pub fn eval(&self, p: Vec3) -> f32 {
-        let mut best = f32::INFINITY;
-        for (w, side) in self.points.windows(2).zip(&self.sides) {
-            let ((a, ra), (b, rb)) = (w[0], w[1]);
-            let (pa, ba) = (p - a, b - a);
-            let h = (pa.dot(ba) / ba.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            let r = ra + (rb - ra) * h;
-            let v = pa - ba * h;
-            let t = ba.normalize_or(Vec3::Z);
-            let up = t.cross(*side);
-            let q = Vec3::new(v.dot(*side), v.dot(up), v.dot(t)).abs();
-            let half = Vec3::new(self.aspect.x, self.aspect.y, self.aspect.min_element()) * r;
-            let d = if self.square {
-                let e = q - half * 0.95;
-                let box_ = e.max(Vec3::ZERO).length() + e.max_element().min(0.0);
-                // Knock the long edges off.
-                box_.max((e.x + e.y + r * 0.25) * std::f32::consts::FRAC_1_SQRT_2)
-            } else if self.aspect == Vec2::ONE {
-                v.length() - r
-            } else {
-                ((q / half).length() - 1.0) * half.min_element()
-            };
-            best = best.min(d);
-        }
-        best
-    }
-
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let d = self.eval(p) / self.steepest;
-        (d, d)
-    }
-
-    pub fn bounds(&self) -> Aabb {
-        self.bounds
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::generate;
     use crate::generator::{Brutalist, Lattice, Sculpture, Strands};
-    use crate::section::Profile;
 
     fn flowing(style: Style) -> Params {
         let mut p = Params {
@@ -697,8 +710,8 @@ mod tests {
             resolution: 2.0,
             ..Default::default()
         };
-        p.bottom.end = End::Flowing(Flow::feet());
-        p.top.end = End::Flowing(Flow::arms());
+        p.bottom.end = End::feet(1.0);
+        p.top.end = End::arms(1.0);
         p.top.profile = Profile::Rect {
             width: 110.0,
             depth: 130.0,
@@ -789,9 +802,7 @@ mod tests {
                 p.top.profile = profile.clone();
                 for s in [&mut p.bottom, &mut p.top] {
                     s.rotation_deg = 20.0;
-                    if let End::Flowing(f) = &mut s.end {
-                        f.limbs = limbs as u32;
-                    }
+                    s.end.limbs = limbs as u32;
                 }
                 let s = generate(&p).unwrap().stats;
                 assert_eq!(s.pieces, 1, "{profile:?} with {limbs}");
@@ -804,9 +815,9 @@ mod tests {
         for top in [false, true] {
             let mut p = flowing(Style::Strands(Strands::default()));
             if top {
-                p.bottom.end = End::Flat;
+                p.bottom.end.blend = 0.0;
             } else {
-                p.top.end = End::Flat;
+                p.top.end.blend = 0.0;
             }
             let g = generate(&p).unwrap();
             assert_eq!(g.stats.pieces, 1);
@@ -814,6 +825,38 @@ mod tests {
             let solid = |z: f32| g.shape.eval(corner + Vec3::Z * z) < 0.0;
             assert!(solid(if top { 4.0 } else { 116.0 }));
             assert_eq!(g.stats.bounds.size().z > 130.0, top);
+        }
+    }
+
+    #[test]
+    fn the_slider_runs_smoothly_from_a_plate_to_a_web() {
+        for (i, style) in styles().into_iter().enumerate() {
+            let mut p = flowing(style);
+            p.resolution = 2.5;
+            p.seed = i as u64 + 3;
+            let name = format!("{:?}", p.style);
+            // How much of the top face is solid.
+            let solid = |g: &Node, p: &Params| {
+                (0..900)
+                    .filter(|k| {
+                        let at =
+                            Vec2::new((k % 30) as f32 / 29.0 - 0.5, (k / 30) as f32 / 29.0 - 0.5);
+                        let q = (at * Vec2::new(100.0, 120.0)).extend(p.height - 1.5);
+                        g.eval(q) < 0.0
+                    })
+                    .count()
+            };
+            let mut last = 901;
+            for blend in [0.0, 0.05, 0.35, 0.7, 1.0] {
+                p.bottom.end.blend = blend;
+                p.top.end.blend = blend;
+                let g = generate(&p).unwrap();
+                assert_eq!(g.stats.pieces, 1, "{name} at {blend}");
+                let now = solid(&g.shape, &p);
+                assert!(now <= last + 9, "{name} at {blend}: {now} after {last}");
+                assert!(blend > 0.1 || now > 890, "{name} at {blend}: {now}");
+                last = now;
+            }
         }
     }
 

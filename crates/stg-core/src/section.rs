@@ -129,7 +129,7 @@ impl Profile {
 /// A fixed plate: a profile with a thickness, placed in XY.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Section {
-    /// A flat plate, or feet or arms that continue the form.
+    /// How far the plate gives way to feet or arms that continue the form.
     #[serde(default)]
     pub end: End,
     pub profile: Profile,
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn section_point_respects_rotation_and_offset() {
         let s = Section {
-            end: End::Flat,
+            end: End::default(),
             profile: Profile::Rect {
                 width: 100.0,
                 depth: 20.0,
