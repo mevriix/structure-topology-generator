@@ -922,7 +922,7 @@ pub struct Tilted {
 }
 
 impl Tilted {
-    fn new(base: Node, centre: Vec3, turn: Quat) -> Self {
+    pub(crate) fn new(base: Node, centre: Vec3, turn: Quat) -> Self {
         let b = base.bounds();
         let bounds = (0..8).fold(Aabb::EMPTY, |out, i| {
             let pick = |bit: usize, k: usize| {
@@ -1173,6 +1173,30 @@ fn grain(
         z: Some((s.z0, s.z1)),
         wander,
         scale: s.span() * 0.6,
+        boards,
+        noise: Perlin::new(r.next_u64()),
+    }))
+}
+
+/// Contours or board marks on something outside the form itself.
+pub(crate) fn marks(
+    base: Node,
+    along: Vec3,
+    spacing: f32,
+    depth: f32,
+    start: f32,
+    boards: bool,
+    r: &mut Rng,
+) -> Node {
+    Node::Grain(Box::new(Grain {
+        base,
+        along,
+        spacing,
+        depth,
+        start,
+        z: None,
+        wander: if boards { 0.0 } else { 9.0 },
+        scale: 60.0,
         boards,
         noise: Perlin::new(r.next_u64()),
     }))

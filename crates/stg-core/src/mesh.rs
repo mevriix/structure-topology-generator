@@ -40,6 +40,20 @@ impl Mesh {
         v as f32
     }
 
+    /// Centre of mass, taking the inside as solid.
+    pub fn centroid(&self) -> Vec3 {
+        let (sum, volume) = self
+            .triangles
+            .par_iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| self.vertices[i as usize].as_dvec3());
+                let v = a.dot(b.cross(c));
+                ((a + b + c) * v * 0.25, v)
+            })
+            .reduce(|| (glam::DVec3::ZERO, 0.0), |x, y| (x.0 + y.0, x.1 + y.1));
+        (sum / volume.max(1e-9)).as_vec3()
+    }
+
     pub fn face_normal(&self, t: [u32; 3]) -> Vec3 {
         let [a, b, c] = t.map(|i| self.vertices[i as usize]);
         (b - a).cross(c - a).normalize_or_zero()

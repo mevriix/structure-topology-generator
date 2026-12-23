@@ -8,6 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
+use stg_core::ends::End;
 use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Stats, Strands, Style};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
@@ -312,11 +313,13 @@ impl App {
                 egui::CollapsingHeader::new("Bottom plate")
                     .default_open(true)
                     .show(ui, |ui| {
+                        changed |= end_ui(ui, &mut p.bottom.end, false);
                         changed |= section_ui(ui, "bottom", &mut p.bottom);
                     });
                 egui::CollapsingHeader::new("Top plate")
                     .default_open(true)
                     .show(ui, |ui| {
+                        changed |= end_ui(ui, &mut p.top.end, true);
                         changed |= section_ui(ui, "top", &mut p.top);
                         if ui.small_button("Copy bottom plate shape").clicked() {
                             p.top.profile = p.bottom.profile.clone();
@@ -404,6 +407,14 @@ impl App {
                         Color32::from_rgb(200, 40, 40),
                         format!("✖ too big for {}", self.s.params.printer.name),
                     );
+                }
+                if s.steady < 5.0 {
+                    ui.separator();
+                    ui.colored_label(Color32::from_rgb(200, 40, 40), "✖ may tip over")
+                        .on_hover_text(
+                            "A speaker's weight would sit too close to the edge of the base. \
+                             Move or tilt the top plate less, or widen the base.",
+                        );
                 }
                 if s.pieces > 1 {
                     ui.separator();
@@ -637,6 +648,74 @@ fn positions_ui(ui: &mut egui::Ui, p: &mut Params) -> bool {
         p.top.offset = p.bottom.offset;
         p.top_tilt_deg = [0.0, 0.0];
         changed = true;
+    }
+    changed
+}
+
+/// How far a plate gives way to feet or arms that continue the form.
+fn end_ui(ui: &mut egui::Ui, end: &mut End, top: bool) -> bool {
+    let mut changed = false;
+    let mut percent = end.blend * 100.0;
+    let tip = if top {
+        "0 is a flat plate. Higher opens it into a cradle, with arms that rise around the \
+         speaker. The size below is then the speaker's base."
+    } else {
+        "0 is a flat plate. Higher opens it up and grows feet out of the form."
+    };
+    if ui
+        .add(
+            egui::Slider::new(&mut percent, 0.0..=100.0)
+                .step_by(1.0)
+                .suffix("%")
+                .text(RichText::new("flat ↔ blended").strong()),
+        )
+        .on_hover_text(tip)
+        .changed()
+    {
+        end.blend = percent / 100.0;
+        changed = true;
+    }
+    if !end.is_flat() {
+        let (limbs, rise, reach) = if top {
+            ("arms", "height up the sides", "arm flare")
+        } else {
+            ("feet", "how high feet climb", "how far feet spread")
+        };
+        changed |= ui
+            .add(egui::Slider::new(&mut end.limbs, 0..=if top { 8 } else { 10 }).text(limbs))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut end.rise, 0.0..=200.0).text(rise))
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut end.reach, 0.0..=60.0).text(reach))
+            .changed();
+        if top {
+            for (value, text, tip) in [
+                (
+                    &mut end.place,
+                    "corners ↔ sides",
+                    "Where the arms stand: 0 is at the corners, 100 is at the middle of each \
+                     side. Moves nothing where a side has only one arm.",
+                ),
+                (
+                    &mut end.cover,
+                    "fill along sides",
+                    "0 is single arms. Higher fills in along the sides from each arm, up to a \
+                     wall. The front always stays clear.",
+                ),
+            ] {
+                let mut percent = *value * 100.0;
+                let slider = egui::Slider::new(&mut percent, 0.0..=100.0)
+                    .step_by(1.0)
+                    .suffix("%")
+                    .text(text);
+                if ui.add(slider).on_hover_text(tip).changed() {
+                    *value = percent / 100.0;
+                    changed = true;
+                }
+            }
+        }
     }
     changed
 }

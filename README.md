@@ -92,6 +92,15 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   the top one. The form follows, and stays joined to both. If the plates would
   touch, the app says how far apart they need to be. Size, shape, thickness and
   rotation are set for each plate separately.
+- **flat ↔ blended**, for each plate: 0% is a flat plate. Moving it up opens the
+  plate into a web and grows feet at the bottom, and a cradle with arms around
+  the speaker at the top (sized to the speaker's base). Every style makes its own
+  kind: fins for Ribs, leaves for Blades, layers for Strata, trusses for lattices
+  and so on. For the arms you can set the **height up the sides**, slide them
+  from the **corners** to the middle of the **sides**, and **fill along sides**
+  from single arms to a wall; the front stays clear. Each side and foot is grown
+  from the seed, so none repeats: press **New shape** for a different set. The
+  app warns if a speaker's weight would sit too close to the edge of the base.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
@@ -101,6 +110,8 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   remembers your last settings between launches.
 
 ![Plate positions](docs/plate-positions.png)
+
+![Flowing ends](docs/flowing-ends.png)
 
 ## Command line
 
@@ -141,6 +152,11 @@ default.
 - **`bottom` / `top`**: the fixed plates. `profile` is a `circle`, a `rect`
   (with optional `corner_radius`) or a regular `polygon`; each has a
   `thickness`, optional `offset = [x, y]` and `rotation_deg`.
+  Add `end = { blend = 1.0, limbs = 4, rise = 60.0, reach = 3.0 }` to turn a
+  plate into feet or arms; `blend` runs from 0 (flat) to 1. Arms also take
+  `place` (0 = corners, 1 = middle of the sides) and `cover` (0 = single arms,
+  1 = a wall along the sides). See
+  [`examples/flowing.toml`](examples/flowing.toml).
 - **`style`**: what fills the space, with `kind` = `strands`, `brutalist`,
   `lattice` or `sculpture`. See `examples/` for each one's settings; the
   field comments in `styles.rs`, `lattice.rs` and `sculpture.rs` under

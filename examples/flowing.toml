@@ -1,0 +1,23 @@
+# A stand with no plates: the form spreads into feet at the bottom, and into
+# an open cradle with arms around the speaker at the top.
+seed = 5
+height = 170.0
+
+[bottom]
+thickness = 9.0
+profile = { shape = "rect", width = 160.0, depth = 170.0, corner_radius = 10.0 }
+# `blend` goes from 0 (a flat plate) to 1 (fully open). `rise` is how high the
+# feet climb the form, `reach` how far they spread beyond the outline, in mm.
+end = { blend = 1.0, limbs = 5, rise = 50.0, reach = 15.0 }
+
+[top]
+thickness = 9.0
+# The size of the speaker's base.
+profile = { shape = "rect", width = 120.0, depth = 135.0, corner_radius = 6.0 }
+# Four arms, 70 mm tall. `place` moves them from the corners (0) to the middle of
+# the sides (1), `cover` fills in along the sides, from single arms (0) to a wall (1).
+end = { blend = 1.0, limbs = 4, rise = 70.0, reach = 3.0, place = 0.4, cover = 0.0 }
+
+[style]
+kind = "sculpture"
+shape = "sinew"

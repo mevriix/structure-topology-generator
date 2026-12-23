@@ -6,6 +6,8 @@ use std::f32::consts::{PI, TAU};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::ends::End;
+
 /// A 2D outline, centred on the origin, in millimetres.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case")]
@@ -83,6 +85,28 @@ impl Profile {
         }
     }
 
+    /// The same outline, moved out by `by` mm all round.
+    pub fn grown(&self, by: f32) -> Profile {
+        match *self {
+            Profile::Circle { radius } => Profile::Circle {
+                radius: radius + by,
+            },
+            Profile::Rect {
+                width,
+                depth,
+                corner_radius,
+            } => Profile::Rect {
+                width: width + 2.0 * by,
+                depth: depth + 2.0 * by,
+                corner_radius: corner_radius + by,
+            },
+            Profile::Polygon { sides, radius } => Profile::Polygon {
+                sides,
+                radius: radius + by / (PI / sides.max(3) as f32).cos(),
+            },
+        }
+    }
+
     /// Radius of the smallest centred circle containing the profile.
     pub fn circumradius(&self) -> f32 {
         match *self {
@@ -105,6 +129,9 @@ impl Profile {
 /// A fixed plate: a profile with a thickness, placed in XY.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Section {
+    /// How far the plate gives way to feet or arms that continue the form.
+    #[serde(default)]
+    pub end: End,
     pub profile: Profile,
     /// Plate thickness in mm.
     pub thickness: f32,
@@ -173,6 +200,7 @@ mod tests {
     #[test]
     fn section_point_respects_rotation_and_offset() {
         let s = Section {
+            end: End::default(),
             profile: Profile::Rect {
                 width: 100.0,
                 depth: 20.0,

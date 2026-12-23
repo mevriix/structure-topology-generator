@@ -149,6 +149,9 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
             s.pieces
         );
     }
+    if s.steady < 5.0 {
+        println!("  WARNING   may tip over: a speaker's weight would sit past the base");
+    }
     println!(
         "  printer   {}",
         if s.fit.fits {
