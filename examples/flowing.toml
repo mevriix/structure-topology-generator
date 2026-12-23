@@ -14,8 +14,9 @@ end = { blend = 1.0, limbs = 5, rise = 50.0, reach = 15.0 }
 thickness = 9.0
 # The size of the speaker's base.
 profile = { shape = "rect", width = 120.0, depth = 135.0, corner_radius = 6.0 }
-# Four arms, 70 mm tall.
-end = { blend = 1.0, limbs = 4, rise = 70.0, reach = 3.0 }
+# Four arms, 70 mm tall. `place` moves them from the corners (0) to the middle of
+# the sides (1), `cover` fills in along the sides, from single arms (0) to a wall (1).
+end = { blend = 1.0, limbs = 4, rise = 70.0, reach = 3.0, place = 0.4, cover = 0.0 }
 
 [style]
 kind = "sculpture"

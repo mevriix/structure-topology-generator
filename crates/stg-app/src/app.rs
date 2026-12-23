@@ -677,7 +677,7 @@ fn end_ui(ui: &mut egui::Ui, end: &mut End, top: bool) -> bool {
     }
     if !end.is_flat() {
         let (limbs, rise, reach) = if top {
-            ("arms", "arm height", "arm flare")
+            ("arms", "height up the sides", "arm flare")
         } else {
             ("feet", "how high feet climb", "how far feet spread")
         };
@@ -685,11 +685,37 @@ fn end_ui(ui: &mut egui::Ui, end: &mut End, top: bool) -> bool {
             .add(egui::Slider::new(&mut end.limbs, 0..=if top { 8 } else { 10 }).text(limbs))
             .changed();
         changed |= ui
-            .add(egui::Slider::new(&mut end.rise, 0.0..=150.0).text(rise))
+            .add(egui::Slider::new(&mut end.rise, 0.0..=200.0).text(rise))
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut end.reach, 0.0..=60.0).text(reach))
             .changed();
+        if top {
+            for (value, text, tip) in [
+                (
+                    &mut end.place,
+                    "corners ↔ sides",
+                    "Where the arms stand: 0 is at the corners, 100 is at the middle of each \
+                     side. Moves nothing where a side has only one arm.",
+                ),
+                (
+                    &mut end.cover,
+                    "fill along sides",
+                    "0 is single arms. Higher fills in along the sides from each arm, up to a \
+                     wall. The front always stays clear.",
+                ),
+            ] {
+                let mut percent = *value * 100.0;
+                let slider = egui::Slider::new(&mut percent, 0.0..=100.0)
+                    .step_by(1.0)
+                    .suffix("%")
+                    .text(text);
+                if ui.add(slider).on_hover_text(tip).changed() {
+                    *value = percent / 100.0;
+                    changed = true;
+                }
+            }
+        }
     }
     changed
 }

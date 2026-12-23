@@ -39,6 +39,10 @@ pub struct End {
     pub rise: f32,
     /// How far limbs spread beyond the outline of the section, mm.
     pub reach: f32,
+    /// Where arms stand: 0 = at the corners, 1 = at the middle of each side.
+    pub place: f32,
+    /// How much of the sides arms fill: 0 = single arms, 1 = a wall.
+    pub cover: f32,
 }
 
 impl End {
@@ -48,6 +52,7 @@ impl End {
             limbs: 5,
             rise: 45.0,
             reach: 15.0,
+            ..Self::default()
         }
     }
 
@@ -57,6 +62,7 @@ impl End {
             limbs: 4,
             rise: 60.0,
             reach: 3.0,
+            ..Self::default()
         }
     }
 
@@ -77,6 +83,8 @@ impl Default for End {
             limbs: 4,
             rise: 50.0,
             reach: 5.0,
+            place: 0.4,
+            cover: 0.0,
         }
     }
 }
@@ -97,6 +105,9 @@ pub(crate) fn validate(p: &Params) -> Result<(), String> {
             return Err(format!(
                 "{name} limbs must rise 0 to 200 mm and reach 0 to 100 mm"
             ));
+        }
+        if !(0.0..=1.0).contains(&f.place) || !(0.0..=1.0).contains(&f.cover) {
+            return Err(format!("{name} place and cover must be between 0 and 1"));
         }
         if s.profile.inradius() < s.thickness {
             return Err(format!("the {name} end is too small for its thickness"));
@@ -314,28 +325,94 @@ fn on_square(angle: f32) -> Vec2 {
     d / d.abs().max_element()
 }
 
+/// One upright of the cradle.
+struct Arm {
+    /// Where it stands on the square.
+    uv: Vec2,
+    /// Height relative to the tallest it could be.
+    high: f32,
+    /// Whether another arm stands next to it, before and after along its side.
+    beside: [bool; 2],
+}
+
+/// Furthest from the middle of a side that arms stand.
+const CORNER: f32 = 0.86;
+
 /// Where arms stand on the square: down both sides and across the back,
-/// leaving the front of the speaker clear.
-fn arm_spots(n: u32) -> Vec<Vec2> {
+/// leaving the front of the speaker clear. `cover` fills in between them with
+/// more, about `pitch` mm apart, which grow as it goes up.
+fn arm_spots(s: &Section, pitch: f32) -> Vec<Arm> {
+    let f = &s.end;
+    let n = f.limbs;
     let back = match n {
         0 | 1 | 2 | 4 => n % 2,
         3 | 5 => 1,
         n => n - n / 3 * 2,
     };
     let side = (n - back) / 2;
-    let along = |k: u32, n: u32| {
-        if n == 1 {
-            0.0
-        } else {
-            -0.62 + 1.24 * k as f32 / (n - 1) as f32
-        }
-    };
     let mut out = Vec::new();
-    for k in 0..side {
-        out.push(Vec2::new(-1.0, along(k, side)));
-        out.push(Vec2::new(1.0, along(k, side)));
+    for (n, from, along) in [
+        (side, Vec2::NEG_X, Vec2::Y),
+        (side, Vec2::X, Vec2::Y),
+        (back, Vec2::Y, Vec2::X),
+    ] {
+        if n == 0 {
+            continue;
+        }
+        let at = |t: f32| on_section(s, from + along * t, 0.0);
+        let unit = (at(CORNER).distance(at(-CORNER)) / (2.0 * CORNER)).max(1.0);
+        let pitch = pitch / unit;
+        // Moved to the middle, they still stand apart.
+        let close = (pitch * (n - 1) as f32 * 0.5).min(CORNER);
+        let half = CORNER + (close - CORNER) * f.place;
+        let mains: Vec<f32> = (0..n)
+            .map(|k| {
+                if n == 1 {
+                    0.0
+                } else {
+                    half * (2.0 * k as f32 / (n - 1) as f32 - 1.0)
+                }
+            })
+            .collect();
+        // (place along the side, distance to the nearest main arm)
+        let mut spots: Vec<(f32, f32)> = mains.iter().map(|t| (*t, 0.0)).collect();
+        if f.cover > 0.0 {
+            for w in mains.windows(2) {
+                let gap = w[1] - w[0];
+                let m = (gap / pitch).round() as usize;
+                spots.extend((1..m).map(|k| {
+                    let d = gap * k as f32 / m as f32;
+                    (w[0] + d, d.min(gap - d))
+                }));
+            }
+            for (t, way) in [(mains[0], -1.0), (mains[mains.len() - 1], 1.0)] {
+                let gap = CORNER - t * way;
+                let m = (gap / pitch).round() as usize;
+                spots.extend((1..=m).map(|k| {
+                    let d = gap * k as f32 / m as f32;
+                    (t + way * d, d)
+                }));
+            }
+        }
+        let far = spots.iter().map(|q| q.1).fold(0.0, f32::max);
+        let mut spots: Vec<(f32, f32)> = spots
+            .into_iter()
+            .map(|(t, d)| (t, ((pitch + far * f.cover - d) / pitch).clamp(0.0, 1.0)))
+            .filter(|q| q.1 > 0.1)
+            .collect();
+        spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let near = |a: usize, b: usize| (spots[a].0 - spots[b].0).abs() < pitch * 1.6;
+        for (k, &(t, high)) in spots.iter().enumerate() {
+            out.push(Arm {
+                uv: from + along * t,
+                high,
+                beside: [
+                    k > 0 && near(k - 1, k),
+                    k + 1 < spots.len() && near(k, k + 1),
+                ],
+            });
+        }
     }
-    out.extend((0..back).map(|k| Vec2::new(along(k, back), 1.0)));
     out
 }
 
@@ -577,11 +654,18 @@ fn arms(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<
     let stand = wide + CLEARANCE + 0.5;
     let drop = (p.gap() * 0.35).min(60.0) * f.blend;
     let layer = Layer::new(form, z - drop);
-    for (i, uv) in arm_spots(f.limbs).into_iter().enumerate() {
+    // Full height well before the plate has fully opened up.
+    let grown = f.rise * (f.blend * 2.0).min(1.0);
+    let spots = arm_spots(s, broad * 1.6);
+    // Uneven, but with the tallest exactly as tall as asked for.
+    let mut heights: Vec<f32> = spots.iter().map(|a| a.high * r.range(0.86, 1.0)).collect();
+    let tallest = heights.iter().copied().fold(1e-3, f32::max);
+    heights.iter_mut().for_each(|h| *h *= grown / tallest);
+    for (i, &Arm { uv, beside, .. }) in spots.iter().enumerate() {
         let foot = on_section(s, uv, stand);
         let heading = (foot - on_section(s, uv, 0.0)).normalize_or(Vec2::X);
         let elbow = foot.extend(lie);
-        let rise = (f.rise * f.blend * r.range(0.86, 1.0)).max(1.0);
+        let rise = heights[i].max(1.0);
         let root = layer.nearest(s.offset().lerp(foot, 0.4));
         let mut line = match root {
             Some(root) => {
@@ -611,7 +695,10 @@ fn arms(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<
         // Braces run down from the arm to the rim on either side, along the
         // outline, and leave an eye-shaped opening beside it.
         let along = if uv.y.abs() >= 1.0 { Vec2::X } else { Vec2::Y };
-        for way in [-1.0, 1.0] {
+        for (way, beside) in [(-1.0, beside[0]), (1.0, beside[1])] {
+            if beside {
+                continue;
+            }
             let room = 0.95 - way * uv.dot(along);
             let far = (0.6f32).min(room) * r.range(0.8, 1.0);
             if far < 0.12 {
@@ -623,6 +710,19 @@ fn arms(p: &Params, form: &Node, z: f32, look: Look, r: &mut Rng, out: &mut Vec<
                 let q = on_section(s, uv + along * way * far * u, stand * (1.0 - u * u));
                 let z = lie + from * (1.0 - u) * (1.0 - u);
                 (q.extend(z), wide * (0.45 + 0.5 * u))
+            })));
+        }
+        // Neighbours are tied together higher up, leaving eyes below.
+        if beside[1] {
+            let (next, up) = (spots[i + 1].uv, heights[i + 1].max(1.0));
+            let from = p.height - lie + rise * 0.42;
+            let to = p.height - lie + up * 0.42;
+            let sag = rise.min(up) * r.range(0.15, 0.3);
+            out.push(look.path((0..=8).map(|k| {
+                let u = k as f32 / 8.0;
+                let q = on_section(s, uv.lerp(next, u), stand);
+                let z = lie + from + (to - from) * u - sag * (PI * u).sin();
+                (q.extend(z), wide * (0.5 + 0.45 * (PI * u).sin()))
             })));
         }
     }
@@ -884,10 +984,64 @@ mod tests {
 
     #[test]
     fn arms_never_block_the_front() {
+        let mut s = flowing(Style::Strands(Strands::default())).top;
         for n in 0..=12 {
-            let spots = arm_spots(n);
-            assert_eq!(spots.len(), n as usize);
-            assert!(spots.iter().all(|s| s.y > -0.9), "{n}");
+            for (place, cover) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.5)] {
+                s.end.limbs = n;
+                s.end.place = place;
+                s.end.cover = cover;
+                let spots = arm_spots(&s, 26.0);
+                assert!(spots.len() >= n as usize);
+                assert!(cover > 0.0 || spots.len() == n as usize);
+                assert!(spots.iter().all(|a| a.uv.y > -0.9), "{n}");
+            }
+        }
+    }
+
+    #[test]
+    fn arms_move_from_corners_to_sides_and_fill_them() {
+        let mut s = flowing(Style::Strands(Strands::default())).top;
+        let furthest = |s: &Section| {
+            let spots = arm_spots(s, 26.0);
+            spots.iter().map(|a| a.uv.y.abs()).fold(0.0, f32::max)
+        };
+        s.end.place = 0.0;
+        assert!(furthest(&s) > 0.8);
+        s.end.place = 1.0;
+        assert!(furthest(&s) < 0.3);
+        let mut last = 0.0;
+        for cover in [0.0, 0.1, 0.3, 0.6, 1.0] {
+            s.end.cover = cover;
+            let filled: f32 = arm_spots(&s, 26.0).iter().map(|a| a.high).sum();
+            assert!(filled > last, "{cover}");
+            last = filled;
+        }
+    }
+
+    #[test]
+    fn arms_of_any_height_place_and_cover_work() {
+        for (i, style) in styles().into_iter().enumerate() {
+            for (rise, place, cover) in [(15.0, 0.0, 0.0), (90.0, 0.0, 1.0), (60.0, 1.0, 0.4)] {
+                let mut p = flowing(style.clone());
+                p.resolution = 2.5;
+                p.seed = i as u64 + 20;
+                p.top.end.rise = rise;
+                p.top.end.place = place;
+                p.top.end.cover = cover;
+                let g = generate(&p).unwrap();
+                let name = format!("{:?} {rise} {place} {cover}", p.style);
+                assert_eq!(g.stats.pieces, 1, "{name}");
+                // As tall as asked for, give or take a rounded tip.
+                let up = g.stats.bounds.max.z - p.height;
+                assert!((up - rise).abs() < 9.0, "{name}: {up}");
+                for k in 0..400 {
+                    let (x, y) = ((k % 20) as f32 / 19.0 - 0.5, (k / 20) as f32 / 19.0 - 0.5);
+                    for up in [0.3, 10.0, 50.0] {
+                        let q = Vec3::new(x * 104.0, y * 124.0, p.height + up);
+                        assert!(g.shape.eval(q) > 0.0, "{name} blocks the speaker");
+                    }
+                }
+            }
         }
     }
 
