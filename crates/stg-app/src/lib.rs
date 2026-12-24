@@ -3,5 +3,6 @@
 //! snapshot) can reuse the renderer.
 
 pub mod app;
+mod panel;
 pub mod viewport;
 pub mod worker;
