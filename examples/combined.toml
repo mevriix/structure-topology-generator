@@ -1,0 +1,26 @@
+# Two styles in one shape: flowing layers that melt into upright ribs.
+seed = 1
+
+[style]
+kind = "sculpture"
+shape = "strata"
+count = 10
+thickness = 6.0
+blend = 2.0
+
+[combine]
+# `melt_up`, `melt_across`, `torn_open` or `overgrown`.
+way = "melt_up"
+# All 0 to 1: how much the second style takes over, how gradually they meet,
+# and how far the line between them wanders.
+amount = 0.5
+softness = 0.6
+wander = 0.5
+
+# The second style. Takes the same settings as [style].
+[combine.style]
+kind = "sculpture"
+shape = "ribs"
+count = 32
+thickness = 5.0
+blend = 2.5

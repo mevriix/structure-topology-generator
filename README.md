@@ -16,6 +16,7 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 3 | Styles: strands, brutalist, weathering | **done** |
 | 4 | Lattices: bar and curved-sheet patterns | **done** |
 | 5 | Sculpted: eighteen randomised, richly detailed shapes | **done** |
+| 6 | Combining any two styles in one shape | **done** |
 
 ## Styles
 
@@ -82,6 +83,26 @@ through the bottom plate. Keep bars 6 mm or thicker.
 Hard edges stay crisp because the mesher uses dual contouring (*sharp edges*
 under Finish; on by default).
 
+## Combining styles
+
+![Combined styles](docs/combined.png)
+
+Any two styles can share one shape (the **Mix** tab in the app):
+
+| Way | What you get |
+|---|---|
+| *Melt up* | the first style turns into the second as it rises |
+| *Melt across* | the first turns into the second from side to side, in any direction |
+| *Torn open* | the first is ripped open in patches, with the second inside |
+| *Overgrown* | the second creeps up over the skin of the first; lattices show best |
+
+*Amount* sets how much the second style takes over, *softness* how gradually the
+two meet, and *wander* how far the line between them strays. Both styles keep all
+their own settings, and *Swap the two styles* trades their places. While a second
+style is on, **Surprise me** randomises that and the way they join too. With *Melt
+up*, speaker arms match the style at the top; otherwise feet and arms match the
+first style.
+
 ## Desktop app
 
 ![Desktop app](docs/desktop-app.png)
@@ -106,7 +127,8 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   (or R) rebuilds with the same seed.
 - **Surprise me** (or B) picks a random sculpted shape with random settings.
 - With **Live** ticked, every slider change regenerates straight away.
-- Settings are in five tabs: **Form** (style and shape), **Top** and **Bottom**
+- Settings are in six tabs: **Form** (style and shape), **Mix** (a second
+  style), **Top** and **Bottom**
   (each plate's size, arms or feet), **Position**, and **Finish** (weathering
   and mesh quality). To go straight to one, type part of its name in **Find a
   setting** (Ctrl+F or Cmd+F), such as "chamfer" or "bottom width".
@@ -185,6 +207,10 @@ default.
   `lattice` or `sculpture`. See `examples/` for each one's settings; the
   field comments in `styles.rs`, `lattice.rs` and `sculpture.rs` under
   `crates/stg-core/src/` describe them all.
+- **`combine`**: an optional second style. `way` is `melt_up`, `melt_across`,
+  `torn_open` or `overgrown`; `amount`, `softness` and `wander` run from 0 to 1;
+  `direction_deg` turns `melt_across`; `[combine.style]` takes the same settings
+  as `style`. See [`examples/combined.toml`](examples/combined.toml).
 - **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
   `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
 - **`sharp_edges`**: crisp hard edges when meshing (default true).

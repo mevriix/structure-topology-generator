@@ -10,7 +10,9 @@ use std::ops::RangeInclusive;
 use eframe::egui::{self, Color32, DragValue, RichText, Slider, SliderClamping, emath::Numeric};
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Strands, Style};
+use stg_core::generator::{
+    Brutalist, Combine, Lattice, Pattern, Sculpture, Shape, Strands, Style, Way,
+};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
@@ -26,6 +28,7 @@ const VALUE_WIDTH: f32 = 72.0;
 pub enum Tab {
     #[default]
     Form,
+    Mix,
     Top,
     Bottom,
     Position,
@@ -33,11 +36,19 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Form, Tab::Top, Tab::Bottom, Tab::Position, Tab::Finish];
+    pub const ALL: [Tab; 6] = [
+        Tab::Form,
+        Tab::Mix,
+        Tab::Top,
+        Tab::Bottom,
+        Tab::Position,
+        Tab::Finish,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Tab::Form => "Form",
+            Tab::Mix => "Mix",
             Tab::Top => "Top",
             Tab::Bottom => "Bottom",
             Tab::Position => "Position",
@@ -49,6 +60,7 @@ impl Tab {
     fn long_name(self) -> &'static str {
         match self {
             Tab::Form => "Form",
+            Tab::Mix => "Second style",
             Tab::Top => "Top plate",
             Tab::Bottom => "Bottom plate",
             Tab::Position => "Plate positions",
@@ -59,6 +71,7 @@ impl Tab {
     fn tip(self) -> &'static str {
         match self {
             Tab::Form => "The kind of shape between the plates",
+            Tab::Mix => "Combine the form with a second style",
             Tab::Top => "Top plate: size, shape and speaker arms",
             Tab::Bottom => "Bottom plate: size, shape and feet",
             Tab::Position => "Distance between the plates, and moving or tilting the top one",
@@ -177,7 +190,8 @@ fn search_words(search: &str) -> Vec<String> {
 fn tab_settings(rows: &mut Rows, tab: Tab, p: &mut Params, quality: &mut Quality) {
     rows.tab = tab;
     match tab {
-        Tab::Form => style_ui(rows, &mut p.style),
+        Tab::Form => style_ui(rows, "Style", &mut p.style),
+        Tab::Mix => combine_ui(rows, p),
         Tab::Top | Tab::Bottom => {
             // Thicker plates grow outwards, so the form between them keeps its
             // height.
@@ -209,19 +223,15 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
     match tab {
         // Keeps the kind of form, which is the choice people came for.
         Tab::Form => {
-            p.style = match &p.style {
-                Style::Strands(_) => Style::Strands(Strands::default()),
-                Style::Brutalist(_) => Style::Brutalist(Brutalist::default()),
-                Style::Lattice(l) => {
-                    let (cell, cell_height) = l.pattern.suggested_cell();
-                    Style::Lattice(Lattice {
-                        pattern: l.pattern,
-                        cell,
-                        cell_height,
-                        ..Default::default()
-                    })
-                }
-                Style::Sculpture(a) => Style::Sculpture(Sculpture::new(a.shape)),
+            p.style = defaults_of(&p.style);
+        }
+        Tab::Mix => {
+            if let Some(c) = &mut p.combine {
+                *c = Combine {
+                    way: c.way,
+                    style: defaults_of(&c.style),
+                    ..Default::default()
+                };
             }
         }
         // Where the plates are belongs to the Position tab.
@@ -251,6 +261,24 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
             *quality.preview = app.preview_resolution;
             *quality.export = app.export_resolution;
         }
+    }
+}
+
+/// The same kind of style with its settings back at the defaults.
+fn defaults_of(style: &Style) -> Style {
+    match style {
+        Style::Strands(_) => Style::Strands(Strands::default()),
+        Style::Brutalist(_) => Style::Brutalist(Brutalist::default()),
+        Style::Lattice(l) => {
+            let (cell, cell_height) = l.pattern.suggested_cell();
+            Style::Lattice(Lattice {
+                pattern: l.pattern,
+                cell,
+                cell_height,
+                ..Default::default()
+            })
+        }
+        Style::Sculpture(a) => Style::Sculpture(Sculpture::new(a.shape)),
     }
 }
 
@@ -658,8 +686,8 @@ fn section_ui(rows: &mut Rows, s: &mut Section, copy: Option<Profile>) {
     }
 }
 
-fn style_ui(rows: &mut Rows, style: &mut Style) {
-    rows.section("Style");
+fn style_ui(rows: &mut Rows, heading: &'static str, style: &mut Style) {
+    rows.section(heading);
     let styles = [
         Style::Strands(Strands::default()),
         Style::Brutalist(Brutalist::default()),
@@ -678,6 +706,71 @@ fn style_ui(rows: &mut Rows, style: &mut Style) {
         Style::Lattice(l) => lattice_ui(rows, l),
         Style::Sculpture(a) => sculpture_ui(rows, a),
     }
+}
+
+/// A second style, and how it joins the first.
+fn combine_ui(rows: &mut Rows, p: &mut Params) {
+    rows.section("Combine two styles");
+    let mut options = vec![(None, "Off", "Just the style on the Form tab")];
+    options.extend(Way::ALL.map(|way| {
+        let tip = match way {
+            Way::MeltUp => "The first style turns into the second as it rises",
+            Way::MeltAcross => "The first style turns into the second from side to side",
+            Way::TornOpen => "The first style is ripped open, with the second inside",
+            Way::Overgrown => "The second style creeps up over the first; lattices show best",
+        };
+        (Some(way), way.name(), tip)
+    }));
+    let current = p.combine.as_ref().map(|c| c.way);
+    match rows.choice(3, Some(current), &options) {
+        Some(Some(way)) => p.combine.get_or_insert_default().way = way,
+        Some(None) => p.combine = None,
+        None => {}
+    }
+    let Some(c) = &mut p.combine else {
+        return;
+    };
+    let (amount, softness) = match c.way {
+        Way::MeltUp | Way::MeltAcross => (
+            "How much of the shape is the second style",
+            "0 changes over abruptly, 100 melts all the way through",
+        ),
+        Way::TornOpen => (
+            "How big the tears are",
+            "0 leaves sharp joints, 100 fillets the styles together",
+        ),
+        Way::Overgrown => (
+            "How high and how thick the second style grows",
+            "0 leaves sharp joints, 100 fillets the styles together",
+        ),
+    };
+    rows.percent(&mut c.amount, 0.0..=1.0, "Amount", amount);
+    rows.percent(&mut c.softness, 0.0..=1.0, "Softness", softness);
+    rows.percent(
+        &mut c.wander,
+        0.0..=1.0,
+        "Wander",
+        "How far the line between the styles strays",
+    );
+    if c.way == Way::MeltAcross {
+        rows.slider(
+            &mut c.direction_deg,
+            -180.0..=180.0,
+            "Direction",
+            "°",
+            "Which side the second style is on: 0 is right, 90 back, -90 front",
+        );
+    }
+    if rows.button(
+        "Swap the two styles",
+        "Trade places with the style on the Form tab",
+    ) {
+        std::mem::swap(&mut p.style, &mut c.style);
+    }
+    if rows.button("Randomise", "A random second style, joined in a random way") {
+        *c = Combine::random(random_seed());
+    }
+    style_ui(rows, "Second style", &mut c.style);
 }
 
 fn brutalist_ui(rows: &mut Rows, b: &mut Brutalist) {
@@ -1122,6 +1215,11 @@ mod tests {
             p.top.end.blend = 0.5;
             p.bottom.end.blend = 0.5;
             p.weathering.cracks = 1.0;
+            p.combine = Some(Combine {
+                way: Way::MeltAcross,
+                style: p.style.clone(),
+                ..Default::default()
+            });
             let before = p.clone();
             for tab in Tab::ALL {
                 assert!(draw(Some(tab), "", &mut p) > 0, "{tab:?} is empty");
@@ -1144,6 +1242,13 @@ mod tests {
         assert!(find("feet") >= 1, "found even while the plate is flat");
         assert!(find("tilt") >= 2);
         assert_eq!(find("no such thing"), 0);
+        assert_eq!(find("torn open"), 1);
+        p.combine = Some(Combine {
+            style: Style::Brutalist(Brutalist::default()),
+            ..Default::default()
+        });
+        assert_eq!(draw(None, "chamfer", &mut p), 2, "one per style");
+        assert_eq!(draw(None, "second style chamfer", &mut p), 1);
     }
 
     #[test]

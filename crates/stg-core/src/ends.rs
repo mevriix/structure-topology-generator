@@ -20,7 +20,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cradle::{self, Seat};
-use crate::generator::{Params, Style};
+use crate::generator::{Params, Style, Way};
 use crate::lattice::{Pattern, spread};
 use crate::limbs::{Limb, Spine, dress};
 use crate::local::Wrap;
@@ -351,7 +351,16 @@ pub(crate) fn grow(p: &Params, form: Node) -> Node {
         feet(p, &form, z0 + slice, look, &mut r.fork(1), &mut parts);
     }
     if !p.top.end.is_flat() {
-        arms(p, &form, z1 - slice, look, &mut r.fork(2), &mut parts);
+        // Arms match whichever style reaches them.
+        let mut top = p.clone();
+        if let Some(c) = &p.combine
+            && c.way == Way::MeltUp
+            && c.amount > 0.0
+        {
+            top.style = c.style.clone();
+        }
+        let look = Look::of(&top);
+        arms(&top, &form, z1 - slice, look, &mut r.fork(2), &mut parts);
     }
 
     let open = (!p.bottom.end.is_flat(), !p.top.end.is_flat());

@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::combine::Combined;
 use crate::cradle::Flank;
 use crate::ends::{Extend, Skin};
 use crate::lattice::{Sheet, Struts};
@@ -146,6 +147,8 @@ pub enum Node {
     },
     /// A shape bent so its top plate is tilted or slid across (see [`crate::pose`]).
     Pose(Box<Pose>),
+    /// Two styles in one shape (see [`crate::combine`]).
+    Combined(Box<Combined>),
     /// A form carried on past its ends (see [`crate::ends`]).
     Extend(Box<Extend>),
     /// A plate with openings (see [`crate::ends`]).
@@ -272,6 +275,7 @@ impl Node {
             Node::Grain(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Pose(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Extend(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Combined(n) => n.eval(p),
             Node::Limb(n) => n.eval(p),
             Node::Skin(n) => n.eval(p),
             Node::Curl(n) => n.eval_on(p, &|q| n.base().eval(q)),
@@ -341,6 +345,7 @@ impl Node {
             Node::Grain(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Pose(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Extend(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Combined(n) => n.range(p),
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Flank(n) => n.range(p),
@@ -421,6 +426,7 @@ impl Node {
             Node::Warp(n) => n.bounds(),
             Node::Grain(n) => n.bounds(),
             Node::Pose(n) => n.bounds(),
+            Node::Combined(n) => n.bounds(),
             Node::Extend(n) => n.bounds(),
             Node::Limb(n) => n.bounds(),
             Node::Skin(n) => n.bounds(),

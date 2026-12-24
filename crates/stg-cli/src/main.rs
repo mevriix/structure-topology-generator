@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use stg_core::generator::{Sculpture, Style};
+use stg_core::generator::{Combine, Sculpture, Style};
 use stg_core::{Params, export, generate};
 
 mod preview;
@@ -39,7 +39,8 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 1)]
         count: u64,
         /// Pick a random sculpted shape and settings from the seed, keeping the
-        /// plates and everything else from the config.
+        /// plates and everything else from the config. If the config combines two
+        /// styles, the second one and how they join are random too.
         #[arg(long)]
         random: bool,
         /// Override the voxel size in mm (1.0 preview, 0.5 final).
@@ -85,6 +86,9 @@ fn main() -> Result<()> {
                 params.seed = s;
                 if random {
                     params.style = Style::Sculpture(Sculpture::random(s));
+                    if params.combine.is_some() {
+                        params.combine = Some(Combine::random(s));
+                    }
                 }
                 let path = if count > 1 {
                     with_seed(&out, s)

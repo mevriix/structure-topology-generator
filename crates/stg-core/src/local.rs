@@ -8,6 +8,7 @@
 
 use glam::Vec3;
 
+use crate::combine::Combined;
 use crate::sdf::{Aabb, Node, smin};
 use crate::weathering::WeatherField;
 
@@ -38,6 +39,7 @@ pub(crate) enum Local<'a> {
     Intersect(Box<Local<'a>>, Box<Local<'a>>),
     Weather(Box<Local<'a>>, &'a WeatherField),
     Wrap(&'a dyn Wrap, Box<Local<'a>>),
+    Combined(&'a Combined, Box<[Local<'a>; 3]>),
 }
 
 #[derive(Clone)]
@@ -75,6 +77,7 @@ impl<'a> Local<'a> {
             Local::Intersect(a, b) => a.eval(p).max(b.eval(p)),
             Local::Weather(base, field) => field.apply(base.eval(p), p),
             Local::Wrap(w, base) => w.eval_on(p, &|q| base.eval(q)),
+            Local::Combined(c, parts) => c.eval_on(p, &|i, q| parts[i].eval(q)),
         }
     }
 
@@ -105,6 +108,7 @@ impl<'a> Local<'a> {
                 Node::Pose(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Extend(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Curl(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
+                Node::Combined(c) => combined(c, &c.parts().map(Local::Whole), p, r),
                 _ => (Local::Whole(n), n.bound_range(p)),
             },
             Local::Union(parts) => union(
@@ -123,6 +127,7 @@ impl<'a> Local<'a> {
             Local::Intersect(a, b) => intersect(a, b, p, r),
             Local::Weather(base, field) => weather(base, field, p, r),
             Local::Wrap(w, base) => wrap(*w, base, p, r),
+            Local::Combined(c, parts) => combined(c, parts, p, r),
         }
     }
 }
@@ -207,12 +212,27 @@ fn wrap<'a>(w: &'a dyn Wrap, base: &Local<'a>, p: Vec3, r: f32) -> (Local<'a>, R
     (Local::Wrap(w, Box::new(base)), range)
 }
 
+fn combined<'a>(c: &'a Combined, parts: &[Local<'a>; 3], p: Vec3, r: f32) -> (Local<'a>, Range) {
+    if let Some(i) = c.only(p, r) {
+        return parts[i].near(p, r);
+    }
+    let reach = c.reach(p, r);
+    let [first, second, host] = std::array::from_fn(|i| parts[i].near(reach[i].0, reach[i].1));
+    let range = c.range_on(first.1, || second.1);
+    (
+        Local::Combined(c, Box::new([first.0, second.0, host.0])),
+        range,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Params;
     use crate::ends::End;
-    use crate::generator::{Brutalist, Lattice, Pattern, Sculpture, Shape, Strands, Style};
+    use crate::generator::{
+        Brutalist, Combine, Lattice, Pattern, Sculpture, Shape, Strands, Style, Way,
+    };
     use crate::rng::Rng;
     use crate::weathering::Weathering;
 
@@ -267,6 +287,35 @@ mod tests {
             p.bottom.end = End::feet(1.0);
             p.top.end = End::arms(1.0);
             check(&format!("flowing {name}"), &p);
+        }
+    }
+
+    #[test]
+    fn dropped_parts_never_show_in_combinations() {
+        let all = Shape::ALL.map(|q| Style::Sculpture(Sculpture::new(q)));
+        for (i, first) in all.iter().enumerate() {
+            for (k, way) in Way::ALL.into_iter().enumerate() {
+                let second = match (i + k) % 3 {
+                    0 => Style::Lattice(Lattice::new(Pattern::ALL[(i + k) % 6])),
+                    _ => all[(i + 3 * k + 1) % all.len()].clone(),
+                };
+                let mut p = Params {
+                    style: first.clone(),
+                    combine: Some(Combine {
+                        way,
+                        style: second,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                if k % 2 == 1 {
+                    p.top_tilt_deg = [20.0, -12.0];
+                    p.top.offset = [25.0, 10.0];
+                    p.bottom.end = End::feet(1.0);
+                    p.top.end = End::arms(1.0);
+                }
+                check(&format!("{way:?} {i}"), &p);
+            }
         }
     }
 }
