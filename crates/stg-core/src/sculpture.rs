@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::forms;
 use crate::generator::Params;
 use crate::lattice::spread;
+use crate::local::Wrap;
 use crate::noise::Perlin;
 use crate::rng::Rng;
 use crate::sdf::{Aabb, Node, rotate2, smin};
@@ -1044,16 +1045,26 @@ impl Tilted {
         }
     }
 
-    pub fn eval(&self, p: Vec3) -> f32 {
-        self.base.eval(self.undo * (p - self.centre))
-    }
-
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
-        self.base.bound_range(self.undo * (p - self.centre))
-    }
-
     pub fn bounds(&self) -> Aabb {
         self.bounds
+    }
+}
+
+impl Wrap for Tilted {
+    fn base(&self) -> &Node {
+        &self.base
+    }
+
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
+        base(self.undo * (p - self.centre))
+    }
+
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
+        base(self.undo * (p - self.centre))
+    }
+
+    fn spread(&self, _: Vec3, r: f32) -> f32 {
+        r
     }
 }
 
@@ -1226,14 +1237,24 @@ impl Warp {
         (q.extend(p.z), stretch)
     }
 
-    pub fn eval(&self, p: Vec3) -> f32 {
-        let (q, stretch) = self.undo(p);
-        self.base.eval(q) / stretch
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+}
+
+impl Wrap for Warp {
+    fn base(&self) -> &Node {
+        &self.base
     }
 
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
         let (q, stretch) = self.undo(p);
-        let (lo, hi) = self.base.bound_range(q);
+        base(q) / stretch
+    }
+
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
+        let (q, stretch) = self.undo(p);
+        let (lo, hi) = base(q);
         // Further from the axis the stretch is greater still.
         let k = 0.7 / stretch;
         (
@@ -1242,8 +1263,8 @@ impl Warp {
         )
     }
 
-    pub fn bounds(&self) -> Aabb {
-        self.bounds
+    fn spread(&self, p: Vec3, r: f32) -> f32 {
+        r * self.undo(p).1 / 0.7
     }
 }
 
@@ -1320,8 +1341,18 @@ pub struct Grain {
 }
 
 impl Grain {
-    pub fn eval(&self, p: Vec3) -> f32 {
-        let d = self.base.eval(p);
+    pub fn bounds(&self) -> Aabb {
+        self.base.bounds()
+    }
+}
+
+impl Wrap for Grain {
+    fn base(&self) -> &Node {
+        &self.base
+    }
+
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
+        let d = base(p);
         // Only the skin is marked.
         if d > 2.0 || d < -self.depth - 1.0 {
             return d;
@@ -1345,13 +1376,13 @@ impl Grain {
         d + self.depth * groove * fade
     }
 
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let (lo, hi) = self.base.bound_range(p);
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
+        let (lo, hi) = base(p);
         (lo, hi + self.depth)
     }
 
-    pub fn bounds(&self) -> Aabb {
-        self.base.bounds()
+    fn spread(&self, _: Vec3, r: f32) -> f32 {
+        r
     }
 }
 

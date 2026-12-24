@@ -5,18 +5,21 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use stg_core::{Generated, Params, export, generate};
+use stg_core::generator::Stats;
+use stg_core::{Params, export, generate};
+
+use crate::viewport::Drawable;
 
 pub enum Outcome {
     Preview {
         job: u64,
         params: Params,
-        result: Result<Box<Generated>, String>,
+        result: Result<(Drawable, Stats), String>,
         took: Duration,
     },
     Exported {
         path: PathBuf,
-        result: Result<stg_core::generator::Stats, String>,
+        result: Result<Stats, String>,
         took: Duration,
     },
 }
@@ -62,7 +65,7 @@ impl Worker {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         thread::spawn(move || {
             let start = Instant::now();
-            let result = generate(&params).map(Box::new);
+            let result = generate(&params).map(|g| (Drawable::new(&g.mesh), g.stats));
             let _ = tx.send(Outcome::Preview {
                 job,
                 params,

@@ -99,6 +99,31 @@ struct LineVertex {
     colour: [f32; 4],
 }
 
+/// A mesh made ready for the graphics card. That takes a while for a big one,
+/// so do it off the UI thread.
+pub struct Drawable {
+    vertices: Vec<MeshVertex>,
+    triangles: Vec<[u32; 3]>,
+}
+
+impl Drawable {
+    pub fn new(mesh: &Mesh) -> Self {
+        let vertices = mesh
+            .vertices
+            .iter()
+            .zip(mesh.vertex_normals())
+            .map(|(p, n)| MeshVertex {
+                pos: p.to_array(),
+                normal: n.to_array(),
+            })
+            .collect();
+        Self {
+            vertices,
+            triangles: mesh.triangles.clone(),
+        }
+    }
+}
+
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -239,20 +264,10 @@ impl Renderer {
         }
     }
 
-    pub fn set_mesh(&mut self, device: &wgpu::Device, mesh: &Mesh) {
-        let normals = mesh.vertex_normals();
-        let verts: Vec<MeshVertex> = mesh
-            .vertices
-            .iter()
-            .zip(&normals)
-            .map(|(p, n)| MeshVertex {
-                pos: p.to_array(),
-                normal: n.to_array(),
-            })
-            .collect();
+    pub fn set_mesh(&mut self, device: &wgpu::Device, mesh: &Drawable) {
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("stg mesh vertices"),
-            contents: bytemuck::cast_slice(&verts),
+            contents: bytemuck::cast_slice(&mesh.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

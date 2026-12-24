@@ -4,7 +4,7 @@
 //!     cargo run --release -p stg-app --example snapshot -- out.png [seed]
 
 use eframe::wgpu;
-use stg_app::viewport::{Camera, Renderer};
+use stg_app::viewport::{Camera, Drawable, Renderer};
 use stg_core::{Params, generate};
 
 fn main() {
@@ -28,7 +28,7 @@ fn main() {
     };
     let g = generate(&params).unwrap();
     let mut r = Renderer::new(&device);
-    r.set_mesh(&device, &g.mesh);
+    r.set_mesh(&device, &Drawable::new(&g.mesh));
     r.set_build_volume(&device, g.stats.fit.build_volume, g.stats.fit.fits);
     let mut cam = Camera::default();
     cam.frame(&g.stats.bounds);

@@ -10,6 +10,7 @@ use crate::cradle::Flank;
 use crate::ends::{Extend, Skin};
 use crate::lattice::{Sheet, Struts};
 use crate::limbs::{Curl, Limb};
+use crate::local::Wrap;
 use crate::pose::Pose;
 use crate::sculpture::{Blade, Grain, Plate, Prism, Shell, Strata, Tilted, Tube, Warp};
 use crate::section::Profile;
@@ -266,14 +267,14 @@ impl Node {
             Node::Tube(t) => t.eval(p),
             Node::Plate(n) => n.eval(p),
             Node::Strata(n) => n.eval(p),
-            Node::Tilted(n) => n.eval(p),
-            Node::Warp(n) => n.eval(p),
-            Node::Grain(n) => n.eval(p),
-            Node::Pose(n) => n.eval(p),
-            Node::Extend(n) => n.eval(p),
+            Node::Tilted(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Warp(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Grain(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Pose(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Extend(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Limb(n) => n.eval(p),
             Node::Skin(n) => n.eval(p),
-            Node::Curl(n) => n.eval(p),
+            Node::Curl(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Flank(n) => n.eval(p),
             Node::Band(n) => n.eval(p),
             Node::Gem(n) => n.eval(p),
@@ -335,13 +336,13 @@ impl Node {
             Node::Blade(b) => b.range(p),
             Node::Tube(t) => t.range(p),
             Node::Strata(n) => n.range(p),
-            Node::Tilted(n) => n.range(p),
-            Node::Warp(n) => n.range(p),
-            Node::Grain(n) => n.range(p),
-            Node::Pose(n) => n.range(p),
-            Node::Extend(n) => n.range(p),
+            Node::Tilted(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Warp(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Grain(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Pose(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Extend(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Limb(n) => n.range(p),
-            Node::Curl(n) => n.range(p),
+            Node::Curl(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Flank(n) => n.range(p),
             Node::Band(n) => n.range(p),
             Node::Gem(n) => n.range(p),

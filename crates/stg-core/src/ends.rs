@@ -23,6 +23,7 @@ use crate::cradle::{self, Seat};
 use crate::generator::{Params, Style};
 use crate::lattice::{Pattern, spread};
 use crate::limbs::{Limb, Spine, dress};
+use crate::local::Wrap;
 use crate::rng::Rng;
 use crate::sculpture::Shape;
 use crate::sdf::{Aabb, Node, rotate2};
@@ -664,18 +665,28 @@ impl Extend {
         (self.to.0 - p.z).max(p.z - self.to.1)
     }
 
-    pub fn eval(&self, p: Vec3) -> f32 {
-        self.base.eval(self.slice(p)).max(self.outside(p))
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+}
+
+impl Wrap for Extend {
+    fn base(&self) -> &Node {
+        &self.base
     }
 
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let (lo, hi) = self.base.bound_range(self.slice(p));
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
+        base(self.slice(p)).max(self.outside(p))
+    }
+
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
+        let (lo, hi) = base(self.slice(p));
         let o = self.outside(p);
         (lo.max(o), hi.max(o))
     }
 
-    pub fn bounds(&self) -> Aabb {
-        self.bounds
+    fn spread(&self, _: Vec3, r: f32) -> f32 {
+        r
     }
 }
 

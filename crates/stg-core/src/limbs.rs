@@ -11,6 +11,7 @@ use glam::{Quat, Vec2, Vec3};
 use crate::dressing;
 use crate::generator::{Params, Style};
 use crate::lattice::Pattern;
+use crate::local::Wrap;
 use crate::rng::Rng;
 use crate::sculpture::{Shape, Tilted, marks};
 use crate::sdf::{Aabb, Node, smin};
@@ -540,9 +541,7 @@ fn layers(s: &Spine, thickness: f32, r: &mut Rng) -> Vec<Node> {
 /// A bent, tapering bar with an oval or square section.
 #[derive(Clone, Debug)]
 pub struct Limb {
-    points: Vec<(Vec3, f32)>,
-    /// Direction across each piece.
-    sides: Vec<Vec3>,
+    pieces: Vec<Piece>,
     /// Half width and height relative to the radius.
     aspect: Vec2,
     square: bool,
@@ -551,6 +550,19 @@ pub struct Limb {
     /// Fastest the distance can change.
     steepest: f32,
     bounds: Aabb,
+}
+
+/// One straight stretch of a [`Limb`].
+#[derive(Clone, Debug)]
+struct Piece {
+    from: Vec3,
+    /// From one end to the other, and that length squared.
+    along: Vec3,
+    length2: f32,
+    /// Radius at the start, and how much it grows by the end.
+    radius: (f32, f32),
+    /// Directions across, over and along the piece.
+    axes: [Vec3; 3],
 }
 
 impl Limb {
@@ -619,27 +631,40 @@ impl Limb {
             bounds.min.z = points[0].0.z.min(points[1].0.z) - up;
             bounds.max.z = points[0].0.z.max(points[1].0.z) + up;
         }
+        let pieces = points
+            .windows(2)
+            .zip(sides)
+            .map(|(w, side)| {
+                let ((a, ra), (b, rb)) = (w[0], w[1]);
+                let along = b - a;
+                let t = along.normalize_or(Vec3::Z);
+                Piece {
+                    from: a,
+                    along,
+                    length2: along.length_squared().max(1e-9),
+                    radius: (ra, rb - ra),
+                    axes: [side, t.cross(side), t],
+                }
+            })
+            .collect();
         Self {
-            sides,
+            pieces,
             aspect,
             square,
             full_ends,
             steepest: 1.0 + taper * aspect.max_element(),
             bounds,
-            points,
         }
     }
 
     pub fn eval(&self, p: Vec3) -> f32 {
         let mut best = f32::INFINITY;
-        for (w, side) in self.points.windows(2).zip(&self.sides) {
-            let ((a, ra), (b, rb)) = (w[0], w[1]);
-            let (pa, ba) = (p - a, b - a);
-            let h = (pa.dot(ba) / ba.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            let r = ra + (rb - ra) * h;
-            let v = pa - ba * h;
-            let t = ba.normalize_or(Vec3::Z);
-            let q = Vec3::new(v.dot(*side), v.dot(t.cross(*side)), v.dot(t)).abs();
+        for piece in &self.pieces {
+            let from = p - piece.from;
+            let h = (from.dot(piece.along) / piece.length2).clamp(0.0, 1.0);
+            let r = piece.radius.0 + piece.radius.1 * h;
+            let v = from - piece.along * h;
+            let q = Vec3::from_array(piece.axes.map(|a| v.dot(a))).abs();
             let end = if self.full_ends {
                 1.0
             } else {
@@ -697,7 +722,17 @@ impl Curl {
         }
     }
 
-    pub fn eval(&self, p: Vec3) -> f32 {
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+}
+
+impl Wrap for Curl {
+    fn base(&self) -> &Node {
+        &self.body
+    }
+
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
         let k = TAU / self.cell;
         let q = p * k + self.wave;
         let (s, c) = (q.map(f32::sin), q.map(f32::cos));
@@ -717,16 +752,16 @@ impl Curl {
             .max(1e-3);
         let sheet = g.abs() / (steep * k) - self.wall;
         // Round the edges: knife edges mesh badly and chip.
-        -smin(-self.body.eval(p), -sheet, self.wall * 1.5)
+        -smin(-base(p), -sheet, self.wall * 1.5)
     }
 
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
         // Only the body is a dependable distance.
-        let (lo, _) = self.body.bound_range(p);
+        let (lo, _) = base(p);
         (lo, 1e6)
     }
 
-    pub fn bounds(&self) -> Aabb {
-        self.bounds
+    fn spread(&self, _: Vec3, r: f32) -> f32 {
+        r
     }
 }
