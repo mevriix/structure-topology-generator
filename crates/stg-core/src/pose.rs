@@ -14,6 +14,7 @@
 use glam::{Mat2, Quat, Vec2, Vec3};
 
 use crate::generator::Params;
+use crate::local::Wrap;
 use crate::sdf::{Aabb, Node};
 
 /// Most the top plate may lean, degrees.
@@ -190,10 +191,6 @@ impl Pose {
         }
     }
 
-    pub fn eval(&self, p: Vec3) -> f32 {
-        self.base.eval(self.frame.undo(p))
-    }
-
     /// Turn a distance `d` in the level shape into one that is certainly free
     /// of any surface around `p`. Going down the slope squeezes things harder,
     /// so this allows for the gap closing over that distance.
@@ -203,8 +200,22 @@ impl Pose {
         d * gap / (squeeze + self.frame.slope.length() * d.abs())
     }
 
-    pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let (lo, hi) = self.base.bound_range(self.frame.undo(p));
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+}
+
+impl Wrap for Pose {
+    fn base(&self) -> &Node {
+        &self.base
+    }
+
+    fn eval_on(&self, p: Vec3, base: &dyn Fn(Vec3) -> f32) -> f32 {
+        base(self.frame.undo(p))
+    }
+
+    fn range_on(&self, p: Vec3, base: &mut dyn FnMut(Vec3) -> (f32, f32)) -> (f32, f32) {
+        let (lo, hi) = base(self.frame.undo(p));
         (
             if lo > 0.0 {
                 self.shrink(lo, p).max(self.bounds.distance(p))
@@ -215,8 +226,16 @@ impl Pose {
         )
     }
 
-    pub fn bounds(&self) -> Aabb {
-        self.bounds
+    /// [`Pose::shrink`] the other way round.
+    fn spread(&self, p: Vec3, r: f32) -> f32 {
+        let gap = self.frame.gap(p.truncate());
+        let squeeze = self.frame.span().max(gap / self.frame.normal.z) + self.skew;
+        let left = gap - r * self.frame.slope.length();
+        if left > 0.0 {
+            r * squeeze / left
+        } else {
+            f32::INFINITY
+        }
     }
 }
 

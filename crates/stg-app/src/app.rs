@@ -141,16 +141,16 @@ impl App {
                     result,
                     took,
                 } => match result {
-                    Ok(g) if job == self.worker.latest => {
-                        self.renderer.set_mesh(device, &g.mesh);
-                        let fit = g.stats.fit;
+                    Ok((mesh, stats)) if job == self.worker.latest => {
+                        self.renderer.set_mesh(device, &mesh);
+                        let fit = stats.fit;
                         self.renderer
                             .set_build_volume(device, fit.build_volume, fit.fits);
                         if self.first_mesh {
-                            self.camera.frame(&g.stats.bounds);
+                            self.camera.frame(&stats.bounds);
                             self.first_mesh = false;
                         }
-                        self.stats = Some(g.stats);
+                        self.stats = Some(stats);
                         self.shown = Some(params);
                         self.took = took;
                         self.redraw = true;
