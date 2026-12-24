@@ -68,7 +68,7 @@ so at the default settings they have nowhere to trap air when filled upside down
 through the bottom plate. Keep bars 6 mm or thicker.
 
 Hard edges stay crisp because the mesher uses dual contouring (*sharp edges*
-under Quality; on by default).
+under Finish; on by default).
 
 ## Desktop app
 
@@ -94,11 +94,15 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   (or R) rebuilds with the same seed.
 - **Surprise me** (or B) picks a random sculpted shape with random settings.
 - With **Live** ticked, every slider change regenerates straight away.
-- **Plate positions** sets the distance between the plates, and slides or tilts
+- Settings are in five tabs: **Form** (style and shape), **Top** and **Bottom**
+  (each plate's size, arms or feet), **Position**, and **Finish** (weathering
+  and mesh quality). To go straight to one, type part of its name in **Find a
+  setting** (Ctrl+F or Cmd+F), such as "chamfer" or "bottom width".
+- The **Position** tab sets the distance between the plates, and slides or tilts
   the top one. The form follows, and stays joined to both. If the plates would
   touch, the app says how far apart they need to be. Size, shape, thickness and
   rotation are set for each plate separately.
-- **flat ↔ blended**, for each plate: 0% is a flat plate. Moving it up opens the
+- **Flat ↔ blended**, for each plate: 0% is a flat plate. Moving it up opens the
   plate into a web and grows feet at the bottom, and a cradle with arms around
   the speaker at the top (sized to the speaker's base). Every style makes its own
   kind: fins for Ribs, leaves for Blades, layers for Strata, trusses for lattices
@@ -111,7 +115,7 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   to zoom, **double-click** to frame the shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
 - **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
-  set under Quality) and writes the mesh plus a `.toml` with its settings.
+  set under Finish) and writes the mesh plus a `.toml` with its settings.
 - **Save / Load settings…** keep parameter sets you like. The app also
   remembers your last settings between launches.
 
