@@ -8,7 +8,7 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Sculpture, Stats, Style};
+use stg_core::generator::{Combine, Sculpture, Stats, Style};
 
 use crate::panel::{self, Tab};
 use crate::viewport::{Camera, Renderer};
@@ -129,6 +129,10 @@ impl App {
     fn random_shape(&mut self, ctx: &egui::Context) {
         self.s.params.seed = random_seed();
         self.s.params.style = Style::Sculpture(Sculpture::random(self.s.params.seed));
+        // Only mixes in a second style for those who already use one.
+        if self.s.params.combine.is_some() {
+            self.s.params.combine = Some(Combine::random(self.s.params.seed));
+        }
         self.start_preview(ctx);
     }
 
@@ -262,7 +266,10 @@ impl App {
             }
             if ui
                 .add_sized(half, egui::Button::new("✨  Surprise me"))
-                .on_hover_text("Random sculpted shape, settings and seed (B)")
+                .on_hover_text(
+                    "Random sculpted shape, settings and seed (B). With a second style on the \
+                     Mix tab, that is random too.",
+                )
                 .clicked()
             {
                 self.random_shape(&ctx);

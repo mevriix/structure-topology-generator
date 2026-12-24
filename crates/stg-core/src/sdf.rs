@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::combine::Combined;
 use crate::cradle::Flank;
 use crate::ends::{Extend, Skin};
 use crate::lattice::{Sheet, Struts};
@@ -132,6 +133,8 @@ pub enum Node {
     },
     /// A shape bent so its top plate is tilted or slid across (see [`crate::pose`]).
     Pose(Box<Pose>),
+    /// Two styles in one shape (see [`crate::combine`]).
+    Combined(Box<Combined>),
     /// A form carried on past its ends (see [`crate::ends`]).
     Extend(Box<Extend>),
     /// A plate with openings (see [`crate::ends`]).
@@ -257,6 +260,7 @@ impl Node {
             Node::Warp(n) => n.eval(p),
             Node::Grain(n) => n.eval(p),
             Node::Pose(n) => n.eval(p),
+            Node::Combined(n) => n.eval(p),
             Node::Extend(n) => n.eval(p),
             Node::Limb(n) => n.eval(p),
             Node::Skin(n) => n.eval(p),
@@ -320,6 +324,7 @@ impl Node {
             Node::Warp(n) => n.range(p),
             Node::Grain(n) => n.range(p),
             Node::Pose(n) => n.range(p),
+            Node::Combined(n) => n.range(p),
             Node::Extend(n) => n.range(p),
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range(p),
@@ -396,6 +401,7 @@ impl Node {
             Node::Warp(n) => n.bounds(),
             Node::Grain(n) => n.bounds(),
             Node::Pose(n) => n.bounds(),
+            Node::Combined(n) => n.bounds(),
             Node::Extend(n) => n.bounds(),
             Node::Limb(n) => n.bounds(),
             Node::Skin(n) => n.bounds(),

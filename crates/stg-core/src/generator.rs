@@ -3,6 +3,8 @@
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::combine::Combined;
+pub use crate::combine::{Combine, Way};
 use crate::ends::{self, End};
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
@@ -33,6 +35,9 @@ pub struct Params {
     pub bottom: Section,
     pub top: Section,
     pub style: Style,
+    /// A second style to join with the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combine: Option<Combine>,
     /// Optional erosion, pitting and cracks on top of the style.
     pub weathering: Weathering,
     /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
@@ -73,6 +78,7 @@ impl Default for Params {
                 rotation_deg: 0.0,
             },
             style: Style::default(),
+            combine: None,
             weathering: Weathering::default(),
             sharp_edges: true,
             resolution: 1.0,
@@ -102,6 +108,45 @@ impl Style {
             Style::Brutalist(_) => "Brutalist",
             Style::Lattice(_) => "Lattice",
             Style::Sculpture(_) => "Sculpted",
+        }
+    }
+
+    pub(crate) fn validate(&self, p: &Params) -> Result<(), String> {
+        match self {
+            Style::Strands(s) => {
+                if s.count == 0 || s.segments == 0 {
+                    return Err("strands need a count and segments of at least 1".into());
+                }
+                if s.radius_bottom <= 0.0 || s.radius_top <= 0.0 {
+                    return Err("strand radii must be positive".into());
+                }
+            }
+            Style::Brutalist(b) => {
+                if b.pier_size <= 0.0 || b.slab_thickness <= 0.0 || b.slab_scale <= 0.0 {
+                    return Err("brutalist sizes must be positive".into());
+                }
+            }
+            Style::Lattice(l) => l.validate(p)?,
+            Style::Sculpture(a) => a.validate(p)?,
+        }
+        Ok(())
+    }
+
+    /// The parts between the plates, and how far they blend into each other
+    /// and into the plates.
+    fn form(&self, p: &Params, rng: &mut Rng) -> (Vec<Node>, f32) {
+        match self {
+            Style::Strands(s) => (strands(p, s, rng), s.blend),
+            Style::Brutalist(b) => {
+                let (parts, voids) = brutalist(p, b, rng);
+                let mut form = Node::smooth_union(parts, b.blend);
+                if !voids.is_empty() {
+                    form = Node::subtract(form, Node::union(voids));
+                }
+                (vec![form], b.blend)
+            }
+            Style::Lattice(l) => (vec![lattice(p, l, rng)], l.blend),
+            Style::Sculpture(a) => (vec![sculpture(p, a, rng)], a.blend),
         }
     }
 
@@ -160,22 +205,9 @@ impl Params {
         }
         pose::validate(self)?;
         ends::validate(self)?;
-        match &self.style {
-            Style::Strands(s) => {
-                if s.count == 0 || s.segments == 0 {
-                    return Err("strands need a count and segments of at least 1".into());
-                }
-                if s.radius_bottom <= 0.0 || s.radius_top <= 0.0 {
-                    return Err("strand radii must be positive".into());
-                }
-            }
-            Style::Brutalist(b) => {
-                if b.pier_size <= 0.0 || b.slab_thickness <= 0.0 || b.slab_scale <= 0.0 {
-                    return Err("brutalist sizes must be positive".into());
-                }
-            }
-            Style::Lattice(l) => l.validate(self)?,
-            Style::Sculpture(a) => a.validate(self)?,
+        self.style.validate(self)?;
+        if let Some(c) = &self.combine {
+            c.validate(self)?;
         }
         Ok(())
     }
@@ -185,7 +217,8 @@ impl Params {
         self.validate()?;
         let mut level = self.clone();
         let mut slide = Vec2::ZERO;
-        if self.style.is_upright() {
+        let second = self.combine.as_ref().map(|c| &c.style);
+        if self.style.is_upright() || second.is_some_and(Style::is_upright) {
             slide = self.top.offset() - self.bottom.offset();
             level.top.offset = self.bottom.offset;
         }
@@ -202,35 +235,55 @@ impl Params {
         let mut rng = Rng::new(self.seed);
         // Flowing ends stand in for their plates.
         let flowing = [&self.bottom, &self.top].map(|s| !s.end.is_flat());
-        let join = |form: Vec<Node>, blend: f32| {
-            let mut parts = Vec::new();
-            if !flowing[0] {
-                parts.push(plate(&self.bottom, 0.0));
-            }
-            if !flowing[1] {
-                parts.push(plate(&self.top, self.height - self.top.thickness));
-            }
-            if flowing == [false, false] {
-                parts.extend(form);
+        let mut plates = Vec::new();
+        if !flowing[0] {
+            plates.push(plate(&self.bottom, 0.0));
+        }
+        if !flowing[1] {
+            plates.push(plate(&self.top, self.height - self.top.thickness));
+        }
+        let (form, blend) = self.style.form(self, &mut rng);
+        let shape = if let Some(c) = &self.combine {
+            // Each style blends into the plates in its own way first.
+            let whole = |form: Vec<Node>, blend: f32| {
+                Node::smooth_union(plates.iter().cloned().chain(form).collect(), blend)
+            };
+            let mut r = rng.fork(0xC0B1);
+            let (other, other_blend) = c.style.form(self, &mut r);
+            let other = match c.way {
+                // Growth starts from the plate, but doesn't thicken it.
+                Way::Overgrown => Node::smooth_union(other, other_blend),
+                _ => whole(other, other_blend),
+            };
+            let form = Node::Combined(Box::new(Combined::new(
+                self,
+                c,
+                (whole(form.clone(), blend), Node::smooth_union(form, blend)),
+                other,
+                &mut r.fork(1),
+            )));
+            // Flat plates keep clean edges.
+            let limit = |flat: bool, z: f32, open: f32| if flat { z } else { open };
+            let form = Node::intersect(
+                form,
+                Node::ZRange {
+                    z0: limit(!flowing[0], self.bottom.thickness - 1.0, -1e6),
+                    z1: limit(!flowing[1], self.height - self.top.thickness + 1.0, 1e6),
+                },
+            );
+            plates.push(if flowing == [false, false] {
+                form
             } else {
-                parts.push(ends::grow(self, Node::smooth_union(form, blend)));
+                ends::grow(self, form)
+            });
+            Node::union(plates)
+        } else {
+            if flowing == [false, false] {
+                plates.extend(form);
+            } else {
+                plates.push(ends::grow(self, Node::smooth_union(form, blend)));
             }
-            Node::smooth_union(parts, blend)
-        };
-
-        // Parts blend into each other and into the plates.
-        let shape = match &self.style {
-            Style::Strands(s) => join(strands(self, s, &mut rng), s.blend),
-            Style::Brutalist(b) => {
-                let (parts, voids) = brutalist(self, b, &mut rng);
-                let mut form = Node::smooth_union(parts, b.blend);
-                if !voids.is_empty() {
-                    form = Node::subtract(form, Node::union(voids));
-                }
-                join(vec![form], b.blend)
-            }
-            Style::Lattice(l) => join(vec![lattice(self, l, &mut rng)], l.blend),
-            Style::Sculpture(a) => join(vec![sculpture(self, a, &mut rng)], a.blend),
+            Node::smooth_union(plates, blend)
         };
         let shape = if self.weathering.is_active() {
             let field = self
