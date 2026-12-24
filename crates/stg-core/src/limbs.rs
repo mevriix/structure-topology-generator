@@ -8,6 +8,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Quat, Vec2, Vec3};
 
+use crate::dressing;
 use crate::generator::{Params, Style};
 use crate::lattice::Pattern;
 use crate::rng::Rng;
@@ -20,8 +21,8 @@ pub(crate) struct Spine {
     /// How far along the points each one is, 0 to 1.
     along: Vec<f32>,
     /// Level direction across the limb's broad face, and out from it.
-    side: Vec3,
-    out: Vec3,
+    pub side: Vec3,
+    pub out: Vec3,
     /// Half thickness and half width where the limb is fullest, mm.
     pub thick: f32,
     pub broad: f32,
@@ -46,11 +47,11 @@ impl Spine {
         }
     }
 
-    fn length(&self) -> f32 {
+    pub(crate) fn length(&self) -> f32 {
         self.points.windows(2).map(|w| w[0].distance(w[1])).sum()
     }
 
-    fn at(&self, u: f32) -> Vec3 {
+    pub(crate) fn at(&self, u: f32) -> Vec3 {
         let k = self
             .along
             .partition_point(|a| *a < u)
@@ -61,7 +62,7 @@ impl Spine {
     }
 
     /// Direction the broad face looks in: up.
-    fn face(&self, u: f32) -> Vec3 {
+    pub(crate) fn face(&self, u: f32) -> Vec3 {
         let t = (self.at((u + 0.04).min(1.0)) - self.at((u - 0.04).max(0.0))).normalize_or(Vec3::Z);
         let n = self.side.cross(t);
         if n.dot(self.out + Vec3::Z * 0.2) < 0.0 {
@@ -72,12 +73,12 @@ impl Spine {
     }
 
     /// Fullness at `u`: greatest at the form, least at the tip.
-    fn full(&self, u: f32) -> f32 {
+    pub(crate) fn full(&self, u: f32) -> f32 {
         1.0 - 0.68 * u.max(0.0).powf(0.85)
     }
 
     /// A bar between two places on the limb, moved by `shift(u)`.
-    fn bar(
+    pub(crate) fn bar(
         &self,
         (from, to): (f32, f32),
         steps: usize,
@@ -115,6 +116,7 @@ pub(crate) fn dress(p: &Params, s: &Spine, r: &mut Rng) -> Vec<Node> {
             Shape::Carved => panels(s, a.detail, r),
             Shape::Stacked => blocks(s, a.detail, r),
             Shape::Strata => layers(s, a.thickness, r),
+            _ => dressing::foot(s, a, r),
         },
     }
 }
@@ -394,7 +396,12 @@ fn fins(s: &Spine, thickness: f32, r: &mut Rng) -> Vec<Node> {
 
 /// Boxes along the spine, each covering one step of it so they always meet.
 /// Returns (centre, half size), sized (out, across, up).
-fn steps(s: &Spine, u: (f32, f32), n: usize, wide: impl Fn(f32) -> f32) -> Vec<(Vec3, Vec3)> {
+pub(crate) fn steps(
+    s: &Spine,
+    u: (f32, f32),
+    n: usize,
+    wide: impl Fn(f32) -> f32,
+) -> Vec<(Vec3, Vec3)> {
     (0..n)
         .map(|k| {
             let f = |k: usize| u.0 + (u.1 - u.0) * k as f32 / n as f32;
@@ -415,11 +422,11 @@ fn steps(s: &Spine, u: (f32, f32), n: usize, wide: impl Fn(f32) -> f32) -> Vec<(
         .collect()
 }
 
-fn yaw(s: &Spine) -> f32 {
+pub(crate) fn yaw(s: &Spine) -> f32 {
     s.out.y.atan2(s.out.x)
 }
 
-fn slab(s: &Spine, center: Vec3, half: Vec3, chamfer: f32) -> Node {
+pub(crate) fn slab(s: &Spine, center: Vec3, half: Vec3, chamfer: f32) -> Node {
     Node::Cuboid {
         center,
         half,

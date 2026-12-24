@@ -156,10 +156,12 @@ impl Mesh {
             .iter()
             .map(|&v| v >= biggest * fraction as f64)
             .collect();
-        let removed = keep.iter().filter(|k| !**k).count();
-        if removed == 0 {
+        if keep.iter().all(|k| *k) {
             return 0;
         }
+        // Sealed air pockets have a negative volume. They get filled in, but
+        // nothing has come loose.
+        let removed = (0..n).filter(|i| !keep[*i] && vol[*i] > 0.0).count();
         // Rebuild with only the kept pieces, renumbering vertices.
         let mut remap = vec![u32::MAX; self.vertices.len()];
         let mut vertices = Vec::with_capacity(self.vertices.len());

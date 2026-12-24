@@ -12,6 +12,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Quat, Vec2, Vec3};
 
+use crate::dressing;
 use crate::ends::{Layer, on_section, web};
 use crate::generator::{Params, Style};
 use crate::lattice::Pattern;
@@ -75,23 +76,23 @@ struct Post {
 
 /// One side: a sheet that stands on the rim and leans in towards the form
 /// below it.
-struct Panel {
+pub(crate) struct Panel {
     posts: Vec<Post>,
     /// Height of the rim, and how far below it the sheet starts.
-    rim: f32,
-    drop: f32,
+    pub rim: f32,
+    pub drop: f32,
     /// Tallest any side gets, and how far the top leans out.
-    tall: f32,
+    pub tall: f32,
     reach: f32,
     /// Half thickness of a typical part.
-    thick: f32,
+    pub thick: f32,
     /// Typical half width of a part.
-    broad: f32,
+    pub broad: f32,
     noise: Perlin,
 }
 
 impl Panel {
-    fn length(&self) -> f32 {
+    pub(crate) fn length(&self) -> f32 {
         self.posts[SAMPLES - 1].w
     }
 
@@ -112,16 +113,16 @@ impl Panel {
     }
 
     /// Top and bottom of the side at a place along it.
-    fn top(&self, w: f32) -> f32 {
+    pub(crate) fn top(&self, w: f32) -> f32 {
         self.rim + self.post(w).high
     }
 
-    fn foot(&self, w: f32) -> f32 {
+    pub(crate) fn foot(&self, w: f32) -> f32 {
         self.rim - self.drop * (1.3 * self.post(w).high / self.tall).min(1.0)
     }
 
     /// Highest skyline between two places.
-    fn peak(&self, a: f32, b: f32) -> f32 {
+    pub(crate) fn peak(&self, a: f32, b: f32) -> f32 {
         (0..=6)
             .map(|k| self.top(a + (b - a) * k as f32 / 6.0))
             .fold(self.rim, f32::max)
@@ -138,29 +139,29 @@ impl Panel {
     }
 
     /// A point in the world: along the side, up, and out from its middle.
-    fn at(&self, w: f32, z: f32, out: f32) -> Vec3 {
+    pub(crate) fn at(&self, w: f32, z: f32, out: f32) -> Vec3 {
         let p = self.post(w);
         (p.at + p.out * (self.lean(p.inset, z) + out)).extend(z)
     }
 
-    fn across(&self, w: f32) -> Vec3 {
+    pub(crate) fn across(&self, w: f32) -> Vec3 {
         let out = self.post(w).out;
         Vec3::new(-out.y, out.x, 0.0)
     }
 
-    fn yaw(&self, w: f32) -> f32 {
+    pub(crate) fn yaw(&self, w: f32) -> f32 {
         let out = self.post(w).out;
         out.y.atan2(out.x)
     }
 
     /// Smooth variation over the side, about -1 to 1, with features of `size`.
-    fn vary(&self, w: f32, z: f32, size: f32) -> f32 {
+    pub(crate) fn vary(&self, w: f32, z: f32, size: f32) -> f32 {
         let q = Vec3::new(w, z, 17.3) / size;
         (self.noise.noise(q) * 1.6).clamp(-1.0, 1.0)
     }
 
     /// Stretches of the side that stand at a height.
-    fn runs(&self, z: f32) -> Vec<(f32, f32)> {
+    pub(crate) fn runs(&self, z: f32) -> Vec<(f32, f32)> {
         let up = |p: &Post| {
             if z >= self.rim {
                 p.high > 0.0 && self.rim + p.high >= z
@@ -184,7 +185,7 @@ impl Panel {
     }
 
     /// Places where the skyline peaks: at least one in every run.
-    fn peaks(&self) -> Vec<f32> {
+    pub(crate) fn peaks(&self) -> Vec<f32> {
         let h = |k: usize| self.posts[k].high;
         (0..SAMPLES)
             .filter(|&k| {
@@ -196,7 +197,7 @@ impl Panel {
 
     /// Uneven places along the side, `gap` apart give or take, with one on
     /// every peak.
-    fn stations(&self, gap: f32, r: &mut Rng) -> Vec<f32> {
+    pub(crate) fn stations(&self, gap: f32, r: &mut Rng) -> Vec<f32> {
         let mut out = self.peaks();
         for (a, b) in self.runs(self.rim) {
             let mut w = a + gap * r.range(0.1, 0.5);
@@ -212,7 +213,7 @@ impl Panel {
     }
 
     /// A bar through the given places, lying across the side.
-    fn bar(&self, points: Vec<(Vec3, f32)>, aspect: Vec2, square: bool, w: f32) -> Node {
+    pub(crate) fn bar(&self, points: Vec<(Vec3, f32)>, aspect: Vec2, square: bool, w: f32) -> Node {
         Node::Limb(Box::new(Limb::facing(
             points,
             aspect,
@@ -222,7 +223,7 @@ impl Panel {
     }
 
     /// An upright round bar at one place, from `a` to `b`.
-    fn stem(&self, w: f32, (a, b): (f32, f32), radius: f32) -> Node {
+    pub(crate) fn stem(&self, w: f32, (a, b): (f32, f32), radius: f32) -> Node {
         let n = 8;
         let points = (0..=n)
             .map(|k| {
@@ -234,7 +235,13 @@ impl Panel {
     }
 
     /// Level bar following the side from `a` to `b`.
-    fn rail(&self, (a, b): (f32, f32), z: f32, out: f32, radius: impl Fn(f32) -> f32) -> Vec<Vec4> {
+    pub(crate) fn rail(
+        &self,
+        (a, b): (f32, f32),
+        z: f32,
+        out: f32,
+        radius: impl Fn(f32) -> f32,
+    ) -> Vec<Vec4> {
         let (a, b) = if b - a < 4.0 {
             ((a + b) * 0.5 - 2.0, (a + b) * 0.5 + 2.0)
         } else {
@@ -431,13 +438,14 @@ fn fill(p: &Params, s: &Panel, r: &mut Rng) -> Vec<Node> {
             Shape::Carved => boards(s, a.detail, r),
             Shape::Stacked => blocks(s, a.detail, r),
             Shape::Strata => layers(s, a.thickness, r),
+            _ => dressing::side(s, a, r),
         },
     }
 }
 
 /// A network of veins under the skyline, coarse and fine by turns. `stretch`
 /// below 1 draws it out upwards.
-fn veins(s: &Panel, stretch: f32, size: f32, r: &mut Rng) -> Vec<Node> {
+pub(crate) fn veins(s: &Panel, stretch: f32, size: f32, r: &mut Rng) -> Vec<Node> {
     // (place along, height); those on the rim come first.
     let mut points: Vec<Vec2> = s
         .stations(s.broad * 1.5, r)
@@ -713,7 +721,7 @@ fn truss(s: &Panel, pattern: Pattern, radius: f32, r: &mut Rng) -> Vec<Node> {
 }
 
 /// A sheet in the shape of the side.
-fn sheet(s: &Panel, half: f32, sway: f32) -> Vec<Node> {
+pub(crate) fn sheet(s: &Panel, half: f32, sway: f32) -> Vec<Node> {
     let mut out = Vec::new();
     for (a, b) in s.runs(s.rim) {
         let n = (((b - a) / 3.0).ceil() as usize).max(2);
@@ -979,7 +987,7 @@ fn corbel(s: &Panel, w: f32, half: Vec2, chamfer: f32, n: usize, out: &mut Vec<N
 }
 
 /// Piers of all widths, with slabs and boxes pushed through them.
-fn piers(s: &Panel, chamfer: f32, r: &mut Rng) -> Vec<Node> {
+pub(crate) fn piers(s: &Panel, chamfer: f32, r: &mut Rng) -> Vec<Node> {
     let mut out = Vec::new();
     let mut stood: Vec<(f32, f32, f32)> = Vec::new();
     for (a, b) in s.runs(s.rim) {

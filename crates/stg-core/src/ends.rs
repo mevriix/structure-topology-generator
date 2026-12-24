@@ -163,14 +163,26 @@ impl Look {
                 },
             },
             Style::Sculpture(a) => match a.shape {
-                Shape::Sinew | Shape::Pores | Shape::Sweeps => round(a.blend),
-                Shape::Carved | Shape::Stacked => square(a.blend),
+                Shape::Sinew
+                | Shape::Pores
+                | Shape::Sweeps
+                | Shape::Drape
+                | Shape::Pebbles
+                | Shape::Foam
+                | Shape::Drip => round(a.blend),
+                Shape::Carved
+                | Shape::Stacked
+                | Shape::Rupture
+                | Shape::Fold
+                | Shape::Shards
+                | Shape::Basalt
+                | Shape::Fracture => square(a.blend),
                 Shape::Ribs | Shape::Blades => Self {
                     aspect: Vec2::new(0.6, 1.35),
                     blend: a.blend.max(3.0),
                     ..round(0.0)
                 },
-                Shape::Strata => Self {
+                Shape::Strata | Shape::Ribbon => Self {
                     aspect: Vec2::new(1.4, 0.7),
                     blend: a.blend.max(4.0),
                     ..round(0.0)
@@ -764,7 +776,9 @@ mod tests {
         ];
         for (i, profile) in outlines.into_iter().enumerate() {
             for limbs in [0, 1, 3, 6, 12] {
-                let mut p = flowing(Style::Sculpture(Sculpture::new(Shape::ALL[limbs % 8])));
+                let mut p = flowing(Style::Sculpture(Sculpture::new(
+                    Shape::ALL[(limbs + i * 5) % 18],
+                )));
                 p.resolution = 2.5;
                 p.seed = (i * 13 + limbs) as u64;
                 p.bottom.profile = profile.clone();

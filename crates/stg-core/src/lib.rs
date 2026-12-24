@@ -6,8 +6,10 @@
 //! Units are millimetres throughout, with Z up and the bottom section at Z = 0.
 
 pub mod cradle;
+mod dressing;
 pub mod ends;
 pub mod export;
+pub mod forms;
 pub mod generator;
 pub mod lattice;
 pub mod limbs;
@@ -19,6 +21,7 @@ pub mod rng;
 pub mod sculpture;
 pub mod sdf;
 pub mod section;
+pub mod solids;
 pub mod styles;
 
 pub mod weathering;
