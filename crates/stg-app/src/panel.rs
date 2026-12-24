@@ -258,6 +258,7 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
             let app = crate::app::Settings::default();
             p.weathering = d.weathering;
             p.sharp_edges = d.sharp_edges;
+            p.min_tip = d.min_tip;
             *quality.preview = app.preview_resolution;
             *quality.export = app.export_resolution;
         }
@@ -1128,6 +1129,15 @@ fn weathering_ui(rows: &mut Rows, w: &mut Weathering) {
 }
 
 fn quality_ui(rows: &mut Rows, p: &mut Params, q: &mut Quality) {
+    rows.section("Printing");
+    rows.slider(
+        &mut p.min_tip,
+        0.0..=4.0,
+        "Thinnest tip",
+        " mm",
+        "Points and edges that taper to less than this are blunted, as they'd \
+         print badly. 0 keeps every point. Thin strands and skins stay.",
+    );
     rows.section("Mesh quality");
     rows.slider(
         q.preview,

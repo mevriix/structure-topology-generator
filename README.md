@@ -83,6 +83,11 @@ through the bottom plate. Keep bars 6 mm or thicker.
 Hard edges stay crisp because the mesher uses dual contouring (*sharp edges*
 under Finish; on by default).
 
+Points and rims that taper to nothing print as blobs or snap off, so they are
+blunted where they get thinner than *thinnest tip* (under Finish; 1.5 mm by
+default, 0 turns it off). Square edges stay sharp, and thin strands and skins
+that hold parts together are left alone.
+
 ## Combining styles
 
 ![Combined styles](docs/combined.png)
