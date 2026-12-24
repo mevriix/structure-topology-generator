@@ -74,7 +74,13 @@ under Quality; on by default).
 
 ![Desktop app](docs/desktop-app.png)
 
-Install Rust from <https://rustup.rs>, then from this folder:
+**Windows**: download
+[StructureTopologyGenerator.exe](https://github.com/mevriix/structure-topology-generator/releases/latest/download/StructureTopologyGenerator.exe)
+and double-click it. It is one file with nothing to install, rebuilt every time
+`main` changes. Because it isn't code-signed, Windows may show "Windows
+protected your PC" the first time: choose *More info*, then *Run anyway*.
+
+**Mac, Linux, or from source**: install Rust from <https://rustup.rs>, then from this folder:
 
 ```sh
 cargo run --release -p stg-app
