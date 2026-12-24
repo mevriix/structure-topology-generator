@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use stg_core::generator::Stats;
 use stg_core::{Params, export, generate};
 
-use crate::viewport::Drawable;
+use crate::drawable::Drawable;
 
 pub enum Outcome {
     Preview {
