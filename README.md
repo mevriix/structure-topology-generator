@@ -147,6 +147,9 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   app warns if a speaker's weight would sit too close to the edge of the base.
 - **Drag** to orbit, **shift-drag** or right-drag to pan, **scroll** or pinch
   to zoom, **double-click** to frame the shape.
+- The shape is shown as cast concrete under studio light, with real shadows. The
+  light turns with your view, so the side you look at is always lit. The mottled
+  colour is only for show: it isn't part of the exported shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
 - **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
   set under Finish) and writes the mesh plus a `.toml` with its settings.
