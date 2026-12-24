@@ -1,0 +1,75 @@
+name: Windows app
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --workspace
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p stg-app
+      - run: |
+          mkdir dist
+          copy target/release/stg-app.exe dist/StructureTopologyGenerator.exe
+
+      # Open the real exe, check it stays up with a window, and take a picture.
+      - name: Start the app
+        run: |
+          $app = Start-Process dist/StructureTopologyGenerator.exe -PassThru
+          Start-Sleep 30
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$pwd/screenshot.png")
+          $app.Refresh()
+          if ($app.HasExited) { throw "the app closed by itself, exit code $($app.ExitCode)" }
+          "window: '$($app.MainWindowTitle)', responding: $($app.Responding)"
+          if ($app.MainWindowTitle -ne "Structure Topology Generator" -or -not $app.Responding) { throw "the app window didn't come up" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot
+          path: screenshot.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: StructureTopologyGenerator
+          path: dist/StructureTopologyGenerator.exe
+          if-no-files-found: error
+
+  # Keep one release whose exe always matches main.
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: windows-release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: StructureTopologyGenerator
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Download StructureTopologyGenerator.exe and double-click it. Built from ${GITHUB_SHA::7}."
+          if gh release view windows > /dev/null 2>&1; then
+            gh release upload windows StructureTopologyGenerator.exe --clobber
+            gh release edit windows --notes "$notes" --latest
+          else
+            gh release create windows StructureTopologyGenerator.exe --target "$GITHUB_SHA" \
+              --title "Windows app" --notes "$notes" --latest
+          fi
