@@ -1232,9 +1232,8 @@ impl Flank {
         let (off, _, _) = self.project(p.truncate());
         // What holds wherever along the sheet the nearest point turns out to be.
         let sure = (off.abs() - self.far - self.half).max(p.distance(q));
-        let near = if d > 0.0 { d.min(8.0) } else { d };
-        // Nothing useful is known the other way: cuts jump where the sheet bends.
-        (sure.max(near / self.steep), 1e6)
+        // Nothing more is known: the outline jumps where the sheet bends.
+        (sure.min(d), 1e6)
     }
 
     pub fn bounds(&self) -> Aabb {
