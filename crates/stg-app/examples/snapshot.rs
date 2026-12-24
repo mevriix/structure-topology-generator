@@ -1,16 +1,18 @@
 //! Render the viewport offscreen to a PNG, without opening a window.
 //! Useful for checking the renderer on machines with no display:
 //!
-//!     cargo run --release -p stg-app --example snapshot -- out.png [seed]
+//!     cargo run --release -p stg-app --example snapshot -- out.png [seed or settings.toml] [yaw pitch zoom]
 
 use eframe::wgpu;
-use stg_app::viewport::{Camera, Drawable, Renderer};
+use stg_app::drawable::Drawable;
+use stg_app::viewport::{Camera, Renderer};
 use stg_core::{Params, generate};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| "snapshot.png".into());
-    let seed = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let shape = args.next().unwrap_or_else(|| "1".into());
+    let view: Vec<f32> = args.map(|a| a.parse().expect("a number")).collect();
     let (w, h) = (1200u32, 800u32);
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -21,17 +23,25 @@ fn main() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
 
-    let params = Params {
-        seed,
-        resolution: 1.0,
-        ..Default::default()
+    let mut params: Params = match shape.parse() {
+        Ok(seed) => Params {
+            seed,
+            ..Default::default()
+        },
+        Err(_) => toml::from_str(&std::fs::read_to_string(&shape).unwrap()).unwrap(),
     };
+    params.resolution = 1.0;
     let g = generate(&params).unwrap();
     let mut r = Renderer::new(&device);
     r.set_mesh(&device, &Drawable::new(&g.mesh));
     r.set_build_volume(&device, g.stats.fit.build_volume, g.stats.fit.fits);
     let mut cam = Camera::default();
     cam.frame(&g.stats.bounds);
+    if let [yaw, pitch, zoom] = view[..] {
+        cam.yaw = yaw;
+        cam.pitch = pitch;
+        cam.zoom(1.0 / zoom);
+    }
     r.render(&device, &queue, &cam, [w, h]);
 
     // Copy the colour texture to a buffer (rows padded to 256 bytes).
