@@ -153,8 +153,16 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
 - The blue box is the printer's build volume; it turns red if the shape is too big.
 - **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
   set under Finish) and writes the mesh plus a `.toml` with its settings.
-- **Save / Load settings…** keep parameter sets you like. The app also
+- **★ Presets** shows fifteen ready-made shapes as pictures; click one to use it,
+  then change anything you like. To keep your own, type a name there and press
+  **Save**. Tick **Keep my plates** to take only the style, feet and arms from a
+  preset and leave your plate sizes and positions alone. **Undo preset** goes
+  back to what you had before.
+- **Save / Load settings…** write the settings to a file of your choice, to share
+  or use on the command line. The app also
   remembers your last settings between launches.
+
+![Presets](docs/presets.png)
 
 ![Plate positions](docs/plate-positions.png)
 

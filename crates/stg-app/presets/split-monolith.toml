@@ -1,0 +1,21 @@
+seed = 1
+height = 140.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 2.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 135.0, depth = 155.0, corner_radius = 2.0 }
+
+[style]
+kind = "sculpture"
+shape = "rupture"
+count = 9
+thickness = 10.0
+openness = 0.5
+reach = 0.5
+variation = 0.6
+detail = 0.6
+blend = 1.5

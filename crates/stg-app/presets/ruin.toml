@@ -1,0 +1,27 @@
+seed = 9
+height = 140.0
+
+[bottom]
+thickness = 12.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 0.0 }
+
+[top]
+thickness = 12.0
+profile = { shape = "rect", width = 140.0, depth = 160.0, corner_radius = 0.0 }
+
+[style]
+kind = "brutalist"
+levels = 3
+piers = 5
+pier_size = 24.0
+fins = 0.5
+core = 45.0
+chamfer = 1.5
+
+[weathering]
+erosion = 3.5
+erosion_scale = 18.0
+pitting = 2.0
+pit_density = 0.4
+cracks = 3.5
+crack_width = 2.0

@@ -11,9 +11,12 @@ use stg_core::Params;
 use stg_core::generator::{Combine, Sculpture, Stats, Style};
 
 use crate::panel::{self, Tab};
+use crate::presets::{self, Presets};
 use crate::viewport::{Camera, Renderer};
 use crate::worker::{Outcome, Worker};
 
+/// Names the window and the folder that settings and presets are kept in.
+pub const APP_NAME: &str = "Structure Topology Generator";
 const STORAGE_KEY: &str = "stg-settings";
 
 /// What's remembered between launches.
@@ -30,6 +33,8 @@ pub(crate) struct Settings {
     last_folder: Option<PathBuf>,
     /// The settings tab that's open.
     tab: Tab,
+    /// Picking a preset leaves the plates as they are.
+    keep_plates: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +46,7 @@ impl Default for Settings {
             auto_update: true,
             last_folder: None,
             tab: Tab::default(),
+            keep_plates: false,
         }
     }
 }
@@ -49,6 +55,9 @@ pub struct App {
     s: Settings,
     /// What's typed in the "find a setting" box.
     search: String,
+    presets: Presets,
+    /// Settings from before each preset that was picked, latest last.
+    before_presets: Vec<Params>,
     worker: Worker,
     renderer: Renderer,
     camera: Camera,
@@ -60,7 +69,8 @@ pub struct App {
     took: Duration,
     /// A parameter changed while a preview was running.
     pending: bool,
-    first_mesh: bool,
+    /// Fit the next finished shape in the view.
+    frame_next: bool,
     message: Option<(String, bool)>,
 }
 
@@ -80,6 +90,8 @@ impl App {
         let mut app = Self {
             s,
             search: String::new(),
+            presets: Presets::new(eframe::storage_dir(APP_NAME).map(|d| d.join("presets"))),
+            before_presets: Vec::new(),
             worker: Worker::new(),
             renderer,
             camera: Camera::default(),
@@ -89,7 +101,7 @@ impl App {
             stats: None,
             took: Duration::ZERO,
             pending: false,
-            first_mesh: true,
+            frame_next: true,
             message: None,
         };
         match initial {
@@ -136,6 +148,26 @@ impl App {
         self.start_preview(ctx);
     }
 
+    fn preset_action(&mut self, action: presets::Action, ctx: &egui::Context) {
+        let params = match action {
+            presets::Action::Apply(p) => {
+                self.before_presets.push(self.s.params.clone());
+                p
+            }
+            presets::Action::Undo => match self.before_presets.pop() {
+                Some(p) => p,
+                None => return,
+            },
+            presets::Action::Say(text, error) => {
+                self.message = Some((text, error));
+                return;
+            }
+        };
+        self.s.params = params;
+        self.frame_next = true;
+        self.start_preview(ctx);
+    }
+
     fn handle_results(&mut self, ctx: &egui::Context, device: &wgpu::Device) {
         for o in self.worker.poll() {
             match o {
@@ -150,9 +182,9 @@ impl App {
                         let fit = stats.fit;
                         self.renderer
                             .set_build_volume(device, fit.build_volume, fit.fits);
-                        if self.first_mesh {
+                        if self.frame_next {
                             self.camera.frame(&stats.bounds);
-                            self.first_mesh = false;
+                            self.frame_next = false;
                         }
                         self.stats = Some(stats);
                         self.shown = Some(params);
@@ -306,12 +338,47 @@ impl App {
             });
         });
         ui.add_space(6.0);
+        if changed && self.s.auto_update {
+            self.start_preview(&ctx);
+        }
+        let mut changed = false;
 
-        self.search_box(ui);
+        let searching = !self.search.trim().is_empty();
+        ui.horizontal(|ui| {
+            let on = self.presets.open && !searching;
+            let button = egui::Button::selectable(on, "★  Presets").frame_when_inactive(true);
+            if ui
+                .add_sized([96.0, 26.0], button)
+                .on_hover_text("Ready-made settings, and your own saved ones")
+                .clicked()
+            {
+                self.presets.open = !on;
+                self.search.clear();
+            }
+            self.search_box(ui);
+        });
         ui.add_space(4.0);
         let searching = !self.search.trim().is_empty();
-        if panel::tab_bar(ui, &mut self.s.tab, searching) {
+        let show_presets = self.presets.open && !searching;
+        if panel::tab_bar(ui, &mut self.s.tab, searching || show_presets) {
             self.search.clear();
+            self.presets.open = false;
+        }
+        if show_presets {
+            let action = egui::ScrollArea::vertical()
+                .id_salt("presets")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - 8.0);
+                    let can_undo = !self.before_presets.is_empty();
+                    let keep = &mut self.s.keep_plates;
+                    self.presets.ui(ui, &self.s.params, keep, can_undo)
+                })
+                .inner;
+            if let Some(action) = action {
+                self.preset_action(action, &ctx);
+            }
+            return;
         }
 
         // Each tab keeps its own scroll position.

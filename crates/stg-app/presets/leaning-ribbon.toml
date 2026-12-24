@@ -1,0 +1,22 @@
+seed = 9
+height = 165.0
+top_tilt_deg = [-10.0, 0.0]
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 160.0, depth = 180.0, corner_radius = 20.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 125.0, depth = 140.0, corner_radius = 20.0 }
+
+[style]
+kind = "sculpture"
+shape = "ribbon"
+count = 4
+thickness = 8.0
+openness = 0.5
+reach = 0.5
+variation = 0.6
+detail = 0.6
+blend = 2.0
