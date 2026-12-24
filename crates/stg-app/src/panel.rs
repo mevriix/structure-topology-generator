@@ -904,6 +904,16 @@ fn sculpture_ui(rows: &mut Rows, a: &mut Sculpture) {
             Shape::Carved => "A leaning monolith, carved again and again",
             Shape::Stacked => "Tilted blocks of all sizes wedged together",
             Shape::Strata => "Flowing layers, each with its own outline",
+            Shape::Rupture => "A hard block split open by something soft",
+            Shape::Fold => "A creased, faceted skin like folded paper",
+            Shape::Shards => "A burst of pointed crystals",
+            Shape::Drape => "Heavy cloth gathered at the waist",
+            Shape::Basalt => "Hexagonal columns stepping up and hanging down",
+            Shape::Fracture => "A block broken into shifted chunks",
+            Shape::Pebbles => "Smooth stones piled and pressed together",
+            Shape::Foam => "An irregular, bone-like web",
+            Shape::Drip => "Melted wax and stalactites",
+            Shape::Ribbon => "Wide flat bands sweeping round each other",
         };
         (s, s.name(), tip)
     });
