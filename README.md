@@ -218,5 +218,7 @@ default.
 - Very close strands can leave a few "pinch" edges at coarse resolutions; the
   CLI reports them and Bambu Studio repairs them on import. Using `-r 0.5`
   usually removes them.
+- `cargo run --release -p stg-core --example bench -- 1.5` times every kind of
+  shape and fingerprints its mesh, to check that a speed-up changes nothing.
 - Seeds are reproducible forever: the random generator is built in rather than
   borrowed from a crate that might change.

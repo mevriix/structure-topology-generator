@@ -269,6 +269,15 @@ impl Combined {
         p - mid.extend((self.z.0 + self.z.1) * 0.5)
     }
 
+    /// Where to sample the second style for the growth at `p`.
+    fn squeezed(&self, p: Vec3, squeeze: f32) -> Vec3 {
+        p + self.local(p) * (squeeze - 1.0) * Vec3::new(1.0, 1.0, 0.0)
+    }
+
+    fn slope(&self) -> f32 {
+        (self.offset.1 - self.offset.0).length() / (self.z.1 - self.z.0)
+    }
+
     fn stray(&self, p: Vec3) -> f32 {
         if self.wander == 0.0 {
             return 0.0;
@@ -277,21 +286,72 @@ impl Combined {
         (self.noise.noise(q) + 0.2 * self.noise.noise(q * 2.7 + 9.0)) * self.wander
     }
 
+    /// The shapes it is made of, in the order [`Self::eval_on`] numbers them.
+    pub(crate) fn parts(&self) -> [&Node; 3] {
+        let host = match &self.mask {
+            Mask::Grown { host, .. } => host,
+            _ => &self.first,
+        };
+        [&self.first, &self.second, host]
+    }
+
+    /// Where in each part to look, and how far around it, to know everything
+    /// within `r` of `p`.
+    pub(crate) fn reach(&self, p: Vec3, r: f32) -> [(Vec3, f32); 3] {
+        let second = match &self.mask {
+            Mask::Grown { squeeze, .. } => (
+                self.squeezed(p, *squeeze),
+                r * (1.0 + (1.0 - squeeze) * self.slope()),
+            ),
+            _ => (p, r),
+        };
+        [(p, r), second, (p, r)]
+    }
+
+    /// The part that is all there is within `r` of `p`, if there's just one.
+    pub(crate) fn only(&self, p: Vec3, r: f32) -> Option<usize> {
+        let Mask::Melt { axis, middle, half } = &self.mask else {
+            return None;
+        };
+        // The noise changes by less than 4 for each unit of distance.
+        let bend = self.wander * self.pitch * 4.0 * (1.0 + 0.2 * 2.7);
+        let spare = r * (1.0 + self.slope() + bend);
+        let at = self.melted(p, *axis, *middle);
+        if at + spare < -half {
+            Some(0)
+        } else if at - spare > *half {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    fn melted(&self, p: Vec3, axis: Vec3, middle: f32) -> f32 {
+        self.local(p).dot(axis) + self.stray(p) - middle
+    }
+
     pub fn eval(&self, p: Vec3) -> f32 {
+        let parts = self.parts();
+        self.eval_on(p, &|i, q| parts[i].eval(q))
+    }
+
+    /// The distance at `p`, with `part` giving distances to the [`Self::parts`].
+    pub(crate) fn eval_on(&self, p: Vec3, part: &dyn Fn(usize, Vec3) -> f32) -> f32 {
+        let (first, second) = (|| part(0, p), || part(1, p));
         match &self.mask {
             Mask::Melt { axis, middle, half } => {
-                let at = self.local(p).dot(*axis) + self.stray(p) - middle;
+                let at = self.melted(p, *axis, *middle);
                 let u = ease(-half, *half, at);
                 if u <= 0.0 {
-                    return self.first.eval(p);
+                    return first();
                 }
                 if u >= 1.0 {
-                    return self.second.eval(p);
+                    return second();
                 }
                 // Far off, only which side of a surface this is should count,
                 // not by how much: otherwise the style with the wider gaps
                 // eats into the other and leaves ragged films.
-                let [a, b] = [&self.first, &self.second].map(|n| n.eval(p).clamp(-FAR, FAR));
+                let [a, b] = [first(), second()].map(|d| d.clamp(-FAR, FAR));
                 // Both carry on whole for a little past the middle, so that
                 // even forms with little in common get a hold on each other.
                 let hold = half * 0.3;
@@ -305,28 +365,28 @@ impl Combined {
                     .fold(f32::INFINITY, |d, (c, r)| smin(d, q.distance(*c) - r, 10.0))
                     + self.stray(p) * 0.6;
                 // The two overlap by more than is rounded off either.
-                let kept = smax(self.first.eval(p), -hole, ROUND);
+                let kept = smax(first(), -hole, ROUND);
                 if hole > 2.0 * ROUND + fillet {
                     return kept;
                 }
-                let inner = smax(self.second.eval(p), hole - 1.5 * ROUND, ROUND);
+                let inner = smax(second(), hole - 1.5 * ROUND, ROUND);
                 smin(kept, inner, *fillet)
             }
             Mask::Grown {
-                host,
                 top,
                 deep,
                 fillet,
                 squeeze,
                 floor,
+                ..
             } => {
-                let first = self.first.eval(p);
+                let first = first();
                 let deep = deep * ease(*top, self.z.0, p.z + self.stray(p) * 1.5);
                 if first > deep + fillet || deep <= 0.0 {
                     return first;
                 }
-                let q = self.local(p) * (squeeze - 1.0) * Vec3::new(1.0, 1.0, 0.0);
-                let growth = smax(host.eval(p) - deep, self.second.eval(p + q), ROUND);
+                let grown = part(1, self.squeezed(p, *squeeze));
+                let growth = smax(part(2, p) - deep, grown, ROUND);
                 // Leave the plates' own edges alone.
                 let growth = growth.max(self.z.0 - p.z).max(p.z - self.z.1);
                 let on_floor = rotate2(p.truncate() - floor.offset(), -floor.rotation());
@@ -339,14 +399,23 @@ impl Combined {
     /// See [`Node::bound_range`]. Wherever both styles are solid the result
     /// is, and wherever neither is it isn't, give or take the rounding.
     pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let a = self.first.bound_range(p);
+        let first = self.first.bound_range(p);
+        self.range_on(first, || self.second.bound_range(p))
+    }
+
+    /// The same from the ranges of the two styles.
+    pub(crate) fn range_on(
+        &self,
+        a: (f32, f32),
+        second: impl FnOnce() -> (f32, f32),
+    ) -> (f32, f32) {
         match &self.mask {
             Mask::Melt { .. } => {
-                let b = self.second.bound_range(p);
+                let b = second();
                 (a.0.min(b.0) - GRIP * 0.25, a.1.max(b.1))
             }
             Mask::Torn { fillet, .. } => {
-                let b = self.second.bound_range(p);
+                let b = second();
                 (a.0.min(b.0) - fillet * 0.25, a.1.max(b.1) + ROUND * 0.25)
             }
             Mask::Grown { deep, fillet, .. } => (a.0 - deep - fillet * 0.25, a.1),

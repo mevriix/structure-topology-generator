@@ -1,6 +1,7 @@
 //! Turns [`Params`] into a shape: two fixed plates plus a seeded form between them.
 
 use glam::{Quat, Vec2, Vec3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::combine::Combined;
@@ -338,6 +339,7 @@ fn steadiness(p: &Params, mesh: &Mesh) -> f32 {
         .map(|v| v.truncate())
         .collect();
     (0..180)
+        .into_par_iter()
         .map(|i| {
             let d = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 180.0);
             let edge = floor
@@ -346,7 +348,7 @@ fn steadiness(p: &Params, mesh: &Mesh) -> f32 {
                 .fold(f32::NEG_INFINITY, f32::max);
             edge - seat.truncate().dot(d).max(own.truncate().dot(d))
         })
-        .fold(f32::INFINITY, f32::min)
+        .reduce(|| f32::INFINITY, f32::min)
 }
 
 /// A generated shape and its mesh.
@@ -389,7 +391,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
     );
     let mut mesh = out.mesh;
     // Weathering can cut off tiny loose crumbs.
-    let crumbs = mesh.remove_crumbs(0.01);
+    let (crumbs_removed, pieces) = mesh.remove_crumbs(0.01);
     mesh.drop_to_bed();
     let bounds = mesh.bounds();
     let stats = Stats {
@@ -397,8 +399,8 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         triangles: mesh.triangles.len(),
         volume_cm3: mesh.volume() / 1000.0,
         bad_edges: mesh.bad_edges(),
-        pieces: mesh.components(),
-        crumbs_removed: crumbs,
+        pieces,
+        crumbs_removed,
         voxel: out.voxel,
         steady: steadiness(params, &mesh),
         fit: params.printer.check(&bounds),
