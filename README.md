@@ -15,7 +15,7 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 2 | Desktop app: parameters, 3D viewport, Generate button | **done** |
 | 3 | Styles: strands, brutalist, weathering | **done** |
 | 4 | Lattices: bar and curved-sheet patterns | **done** |
-| 5 | Sculpted: eight randomised, richly detailed shapes | **done** |
+| 5 | Sculpted: eighteen randomised, richly detailed shapes | **done** |
 
 ## Styles
 
@@ -31,13 +31,15 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
   *cross-braced*, *diamond*, *octet truss* and *cubic grid* patterns are made of
   round bars; *gyroid* and *Schwarz P* are curved sheets. Cell size, thickness,
   waist, twist and irregularity are adjustable.
-- **Sculpted**: eight detailed shapes, described below.
+- **Sculpted**: eighteen detailed shapes, described below.
 - **Weathering** (any style): erosion gouges, pits and cracks. It only ever
   removes material, keeps the top and bottom faces flat by default, and loose
   crumbs it cuts off are deleted automatically. Use a 0.5 mm export voxel for
   fine cracks.
 
 ![Sculpted shapes](docs/sculptures.png)
+
+![More sculpted shapes](docs/sculptures-new.png)
 
 The **Sculpted** style takes its mood from expressive concrete architecture
 (mass, sweep, rhythm, texture) without looking like buildings:
@@ -52,6 +54,16 @@ The **Sculpted** style takes its mood from expressive concrete architecture
 | *Carved* | a leaning monolith cut into ever smaller recesses, with board marks |
 | *Stacked* | tilted blocks of all sizes wedged around a core |
 | *Strata* | flowing layers, each with its own outline |
+| *Rupture* | a hard block split open by something soft swelling out of the cracks |
+| *Fold* | a creased, faceted skin like folded paper |
+| *Shards* | a burst of pointed crystals |
+| *Drape* | heavy cloth gathered at the waist and twisting |
+| *Basalt* | six-sided columns stepping up from below and hanging from above |
+| *Fracture* | a block broken into chunks that have shifted apart |
+| *Pebbles* | smooth stones piled and pressed together |
+| *Foam* | an irregular, bone-like web |
+| *Drip* | melted wax and stalactites |
+| *Ribbon* | wide flat bands sweeping round each other |
 
 They share the same sliders: count, thickness, openness, reach (how far parts
 lean, twist or fling out), variation (how much the seed changes), detail and
@@ -122,6 +134,8 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
 ![Plate positions](docs/plate-positions.png)
 
 ![Flowing ends](docs/flowing-ends.png)
+
+![Feet and arms for the newer shapes](docs/sculptures-new-ends.png)
 
 ## Command line
 

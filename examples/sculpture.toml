@@ -12,7 +12,8 @@ profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 4.0 }
 
 [style]
 kind = "sculpture"
-# sinew, blades, pores, sweeps, ribs, carved, stacked or strata
+# sinew, blades, pores, sweeps, ribs, carved, stacked, strata, rupture, fold,
+# shards, drape, basalt, fracture, pebbles, foam, drip or ribbon
 shape = "blades"
 count = 28       # blades here; ribs, blocks, layers and so on for other shapes
 thickness = 5.0  # limbs, skins, ribs and layers, mm

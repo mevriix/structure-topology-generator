@@ -2,9 +2,11 @@
 //! none of its furniture: no floors, windows or doors, only mass, sweep,
 //! rhythm and texture.
 //!
-//! All eight share one small set of settings ([`Sculpture`]); what each
+//! All of them share one small set of settings ([`Sculpture`]); what each
 //! setting does depends on the shape. Fine detail is part of every form:
 //! secondary strands, folds, graded pores, thin ribs or lines cut in the skin.
+//!
+//! The first eight shapes are built here, the rest in [`crate::forms`].
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 use std::ops::RangeInclusive;
@@ -12,6 +14,7 @@ use std::ops::RangeInclusive;
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::forms;
 use crate::generator::Params;
 use crate::lattice::spread;
 use crate::local::Wrap;
@@ -40,10 +43,30 @@ pub enum Shape {
     Stacked,
     /// Flowing layers, each with its own shoreline.
     Strata,
+    /// A hard block forced apart by a soft mass welling up in the breaks.
+    Rupture,
+    /// A creased skin of flat facets, like folded paper.
+    Fold,
+    /// A burst of pointed crystals growing through each other.
+    Shards,
+    /// Heavy cloth, gathered at the waist and falling in folds.
+    Drape,
+    /// Six-sided columns stepping up from below and hanging from above.
+    Basalt,
+    /// A block shattered into chunks that have shifted apart.
+    Fracture,
+    /// Smooth stones of all sizes, piled up and pressed together.
+    Pebbles,
+    /// Irregular bubbles with only the bars between them left, like bone.
+    Foam,
+    /// Wax dripping down from above and building up from below.
+    Drip,
+    /// Wide flat bands sweeping round each other.
+    Ribbon,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 8] = [
+    pub const ALL: [Shape; 18] = [
         Shape::Sinew,
         Shape::Blades,
         Shape::Pores,
@@ -52,6 +75,16 @@ impl Shape {
         Shape::Carved,
         Shape::Stacked,
         Shape::Strata,
+        Shape::Rupture,
+        Shape::Fold,
+        Shape::Shards,
+        Shape::Drape,
+        Shape::Basalt,
+        Shape::Fracture,
+        Shape::Pebbles,
+        Shape::Foam,
+        Shape::Drip,
+        Shape::Ribbon,
     ];
 
     pub fn name(self) -> &'static str {
@@ -64,13 +97,26 @@ impl Shape {
             Shape::Carved => "Carved",
             Shape::Stacked => "Stacked",
             Shape::Strata => "Strata",
+            Shape::Rupture => "Rupture",
+            Shape::Fold => "Fold",
+            Shape::Shards => "Shards",
+            Shape::Drape => "Drape",
+            Shape::Basalt => "Basalt",
+            Shape::Fracture => "Fracture",
+            Shape::Pebbles => "Pebbles",
+            Shape::Foam => "Foam",
+            Shape::Drip => "Drip",
+            Shape::Ribbon => "Ribbon",
         }
     }
 
     /// Whether the shape is built around one upright axis; see
     /// [`crate::pose`].
     pub(crate) fn is_upright(self) -> bool {
-        matches!(self, Shape::Ribs | Shape::Carved | Shape::Stacked)
+        !matches!(
+            self,
+            Shape::Sinew | Shape::Blades | Shape::Pores | Shape::Sweeps | Shape::Strata
+        )
     }
 
     /// What `count` counts for this shape.
@@ -84,6 +130,16 @@ impl Shape {
             Shape::Carved => "carving passes",
             Shape::Stacked => "blocks",
             Shape::Strata => "layers",
+            Shape::Rupture => "slabs",
+            Shape::Fold => "facets around",
+            Shape::Shards => "crystals",
+            Shape::Drape => "folds",
+            Shape::Basalt => "columns across",
+            Shape::Fracture => "chunks",
+            Shape::Pebbles => "big stones",
+            Shape::Foam => "bubbles across",
+            Shape::Drip => "drips",
+            Shape::Ribbon => "bands",
         }
     }
 
@@ -98,6 +154,16 @@ impl Shape {
             Shape::Carved => 2..=6,
             Shape::Stacked => 8..=48,
             Shape::Strata => 4..=16,
+            Shape::Rupture => 2..=16,
+            Shape::Fold => 5..=14,
+            Shape::Shards => 8..=64,
+            Shape::Drape => 6..=24,
+            Shape::Basalt => 4..=12,
+            Shape::Fracture => 8..=60,
+            Shape::Pebbles => 12..=90,
+            Shape::Foam => 3..=8,
+            Shape::Drip => 10..=60,
+            Shape::Ribbon => 2..=8,
         }
     }
 
@@ -112,6 +178,16 @@ impl Shape {
             Shape::Carved => "Smaller panels and deeper board marks",
             Shape::Stacked => "Depth and closeness of the board marks",
             Shape::Strata => "How busy each layer's outline is",
+            Shape::Rupture => "How torn the broken edges are",
+            Shape::Fold => "Extra creases within the facets",
+            Shape::Shards => "Small crystals between the big ones",
+            Shape::Drape => "Finer pleats within the folds",
+            Shape::Basalt => "Cracks across the columns, and worn edges",
+            Shape::Fracture => "How rough the broken faces are",
+            Shape::Pebbles => "Small stones between the big ones",
+            Shape::Foam => "Thin skins stretched across some gaps",
+            Shape::Drip => "Depth and closeness of the ripples",
+            Shape::Ribbon => "Raised edges along the bands",
         }
     }
 }
@@ -156,6 +232,16 @@ impl Sculpture {
             Shape::Carved => (4, 10.0, 0.0),
             Shape::Stacked => (24, 10.0, 0.0),
             Shape::Strata => (10, 6.0, 2.0),
+            Shape::Rupture => (9, 10.0, 1.5),
+            Shape::Fold => (9, 5.0, 0.0),
+            Shape::Shards => (30, 12.0, 0.0),
+            Shape::Drape => (13, 10.0, 3.0),
+            Shape::Basalt => (8, 8.0, 0.0),
+            Shape::Fracture => (32, 10.0, 0.0),
+            Shape::Pebbles => (50, 8.0, 1.5),
+            Shape::Foam => (5, 7.0, 4.0),
+            Shape::Drip => (36, 15.0, 11.0),
+            Shape::Ribbon => (4, 6.5, 2.0),
         };
         Self {
             shape,
@@ -223,17 +309,22 @@ impl Sculpture {
         Ok(())
     }
 
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         let c = self.shape.counts();
         self.count.clamp(*c.start(), *c.end()) as usize
     }
 }
 
 /// How far parts sink into the plates (and each other) so they join firmly.
-const BITE: f32 = 1.0;
+pub(crate) const BITE: f32 = 1.0;
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// Ease from 0 to 1.
+pub(crate) fn smoothstep(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn smax(a: f32, b: f32, k: f32) -> f32 {
@@ -241,13 +332,13 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
 }
 
 /// The space between the plates, in a frame turned with the bottom plate.
-struct Site {
+pub(crate) struct Site {
     offset: (Vec2, Vec2),
     half: (Vec2, Vec2),
     rotation: f32,
     /// Top of the bottom plate and underside of the top plate, mm.
-    z0: f32,
-    z1: f32,
+    pub z0: f32,
+    pub z1: f32,
 }
 
 impl Site {
@@ -261,6 +352,15 @@ impl Site {
             rotation: p.bottom.rotation(),
             z0: p.bottom.thickness,
             z1: p.height - p.top.thickness,
+        }
+    }
+
+    /// The same around an axis at the origin, whatever way the plates face.
+    pub(crate) fn upright(p: &Params) -> Self {
+        Self {
+            offset: (Vec2::ZERO, Vec2::ZERO),
+            rotation: 0.0,
+            ..Self::new(p)
         }
     }
 
@@ -337,6 +437,7 @@ pub(crate) fn sculpture(p: &Params, a: &Sculpture, rng: &mut Rng) -> Node {
         Shape::Carved => carved(&s, a, r),
         Shape::Stacked => stacked(&s, a, r),
         Shape::Strata => strata(p, &s, a, r),
+        _ => forms::form(p, a, r),
     };
     Node::intersect(
         form,
@@ -1064,7 +1165,7 @@ impl Strata {
 
 impl Site {
     /// Twist a form as it rises, and sway it off its axis at mid height.
-    fn warp(&self, base: Node, twist: f32, sway: Vec2) -> Node {
+    pub(crate) fn warp(&self, base: Node, twist: f32, sway: Vec2) -> Node {
         let sway = rotate2(sway, self.rotation);
         let mut warp = Warp {
             centre: self.offset,
@@ -1169,7 +1270,7 @@ impl Wrap for Warp {
 
 /// Cut fine lines into a form: contours that drift with `wander`, or the
 /// straight marks that timber boards leave in concrete.
-fn grain(
+pub(crate) fn grain(
     base: Node,
     s: &Site,
     a: &Sculpture,
@@ -1298,7 +1399,7 @@ pub struct Tube {
 }
 
 impl Tube {
-    fn new(points: Vec<(Vec3, f32)>) -> Self {
+    pub(crate) fn new(points: Vec<(Vec3, f32)>) -> Self {
         let bounds = points
             .iter()
             .fold(Aabb::EMPTY, |b, &(p, r)| b.union(Aabb::new(p, p).expand(r)));

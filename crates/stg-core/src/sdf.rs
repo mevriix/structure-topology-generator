@@ -14,6 +14,7 @@ use crate::local::Wrap;
 use crate::pose::Pose;
 use crate::sculpture::{Blade, Grain, Plate, Prism, Shell, Strata, Tilted, Tube, Warp};
 use crate::section::Profile;
+use crate::solids::{Band, Facets, Foam, Gem, Lathe, Stone};
 use crate::weathering::WeatherField;
 
 /// Axis-aligned bounding box.
@@ -126,6 +127,18 @@ pub enum Node {
     Tube(Box<Tube>),
     /// A vertical outline with a width (see [`crate::sculpture`]).
     Prism(Box<Prism>),
+    /// A cut solid with flat faces (see [`crate::solids`]).
+    Gem(Box<Gem>),
+    /// A smooth stone (see [`crate::solids`]).
+    Stone(Box<Stone>),
+    /// Flat facets, as a solid or a sheet (see [`crate::solids`]).
+    Facets(Box<Facets>),
+    /// A body turned about an upright axis (see [`crate::solids`]).
+    Lathe(Box<Lathe>),
+    /// Bars between bubbles, filling a body (see [`crate::solids`]).
+    Foam(Box<Foam>),
+    /// A flat, twisting band (see [`crate::solids`]).
+    Band(Box<Band>),
     /// Weathering applied to `base` (only ever removes material).
     Weather {
         base: Box<Node>,
@@ -263,6 +276,12 @@ impl Node {
             Node::Skin(n) => n.eval(p),
             Node::Curl(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Flank(n) => n.eval(p),
+            Node::Band(n) => n.eval(p),
+            Node::Gem(n) => n.eval(p),
+            Node::Stone(n) => n.eval(p),
+            Node::Facets(n) => n.eval(p),
+            Node::Lathe(n) => n.eval(p),
+            Node::Foam(n) => n.eval(p),
             Node::Weather { base, field } => field.apply(base.eval(p), p),
             Node::ZRange { z0, z1 } => (*z0 - p.z).max(p.z - *z1),
             Node::Union { children, bounds } => {
@@ -325,6 +344,11 @@ impl Node {
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Flank(n) => n.range(p),
+            Node::Band(n) => n.range(p),
+            Node::Gem(n) => n.range(p),
+            Node::Stone(n) => n.range(p),
+            Node::Lathe(n) => n.range(p),
+            Node::Foam(n) => n.range(p),
             Node::Union { children, bounds } => {
                 let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
                 for (c, b) in children.iter().zip(bounds) {
@@ -402,6 +426,12 @@ impl Node {
             Node::Skin(n) => n.bounds(),
             Node::Curl(n) => n.bounds(),
             Node::Flank(n) => n.bounds(),
+            Node::Band(n) => n.bounds(),
+            Node::Gem(n) => n.bounds(),
+            Node::Stone(n) => n.bounds(),
+            Node::Facets(n) => n.bounds(),
+            Node::Lathe(n) => n.bounds(),
+            Node::Foam(n) => n.bounds(),
             Node::Weather { base, .. } => base.bounds(),
             Node::ZRange { z0, z1 } => {
                 Aabb::new(Vec3::new(-1e6, -1e6, *z0), Vec3::new(1e6, 1e6, *z1))
