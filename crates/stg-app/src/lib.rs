@@ -4,5 +4,6 @@
 
 pub mod app;
 mod panel;
+mod presets;
 pub mod viewport;
 pub mod worker;

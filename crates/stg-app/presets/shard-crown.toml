@@ -1,0 +1,23 @@
+seed = 5
+height = 160.0
+
+[bottom]
+thickness = 9.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 2.0 }
+end = { blend = 1.0, limbs = 5, rise = 50.0, reach = 12.0 }
+
+[top]
+thickness = 9.0
+profile = { shape = "rect", width = 125.0, depth = 140.0, corner_radius = 2.0 }
+end = { blend = 1.0, limbs = 4, rise = 60.0, reach = 3.0, place = 0.4 }
+
+[style]
+kind = "sculpture"
+shape = "shards"
+count = 30
+thickness = 12.0
+openness = 0.5
+reach = 0.5
+variation = 0.6
+detail = 0.6
+blend = 0.0

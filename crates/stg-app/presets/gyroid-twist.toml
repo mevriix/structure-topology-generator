@@ -1,0 +1,21 @@
+seed = 2
+height = 140.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "circle", radius = 78.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "circle", radius = 68.0 }
+
+[style]
+kind = "lattice"
+pattern = "gyroid"
+cell = 65.0
+cell_height = 65.0
+thickness_bottom = 8.0
+thickness_top = 7.0
+blend = 3.0
+waist = 0.2
+twist_deg = 40.0

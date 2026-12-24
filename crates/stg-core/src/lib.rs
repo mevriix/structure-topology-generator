@@ -17,6 +17,7 @@ pub mod limbs;
 mod local;
 pub mod mesh;
 pub mod noise;
+pub mod picture;
 pub mod pose;
 pub mod printer;
 pub mod rng;

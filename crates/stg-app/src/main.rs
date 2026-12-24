@@ -10,7 +10,7 @@ fn main() -> eframe::Result {
         .expect("the built-in icon is a valid PNG");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Structure Topology Generator")
+            .with_title(app::APP_NAME)
             .with_icon(icon)
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([800.0, 500.0]),
@@ -18,7 +18,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Structure Topology Generator",
+        app::APP_NAME,
         options,
         Box::new(|cc| {
             // `stg-app some-shape.toml` opens with those settings, e.g. the

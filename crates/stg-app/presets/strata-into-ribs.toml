@@ -1,0 +1,30 @@
+seed = 1
+height = 150.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 150.0, depth = 170.0, corner_radius = 10.0 }
+
+[top]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 150.0, corner_radius = 10.0 }
+
+[style]
+kind = "sculpture"
+shape = "strata"
+count = 10
+thickness = 6.0
+blend = 2.0
+
+[combine]
+way = "melt_up"
+amount = 0.5
+softness = 0.6
+wander = 0.5
+
+[combine.style]
+kind = "sculpture"
+shape = "ribs"
+count = 32
+thickness = 5.0
+blend = 2.5

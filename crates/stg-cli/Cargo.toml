@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-glam = "0.34.3"
 png = "0.18.1"
 stg-core = { path = "../stg-core" }
 toml = "1"
