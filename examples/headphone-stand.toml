@@ -1,0 +1,46 @@
+# A headphone stand: a slim column with a curved rest for the headband.
+seed = 9
+# From the desk to the middle of the rest.
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 120.0, corner_radius = 45.0 }
+# Feet that grow out of the column. Leave this line out for a flat base.
+end = { blend = 1.0, limbs = 5, rise = 45.0, reach = 15.0 }
+
+# An empty [headphones] would do: everything below has a default. The top plate
+# isn't used, except for its `offset` and `rotation_deg`, which move the rest.
+[headphones.column]
+# At its narrowest, mm.
+width = 44.0
+depth = 38.0
+# These run from 0 to 1.
+roundness = 0.6     # square to round
+flare_bottom = 0.45 # straight, to as wide as the base
+flare_top = 0.65    # straight, to as wide as the rest
+waist = 0.5         # how far up it is narrowest
+
+[headphones.rest]
+length = 90.0       # along the headband, left to right
+width = 54.0        # across it, front to back
+thickness = 6.5
+arch = 14.0         # the ends drop this far below the middle; negative lifts them
+dish = 8.0          # front and back edges rise this far; negative rounds them down
+lip = 0.0           # height of lips along the front and back
+flare = 0.0         # 0.5 makes the ends half as wide again, -0.5 half as wide
+roundness = 0.6     # outline, square to round
+soft_edges = 0.8    # hard to round
+support = 1.0       # filled in underneath at 45°, to print without supports
+blend = 8.0         # fillet into the column
+
+[style]
+kind = "sculpture"
+shape = "ribbon"
+count = 4
+thickness = 6.5
+openness = 0.5
+reach = 0.5
+variation = 0.6
+detail = 0.6
+blend = 2.0

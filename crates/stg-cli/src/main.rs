@@ -43,6 +43,11 @@ enum Cmd {
         /// styles, the second one and how they join are random too.
         #[arg(long)]
         random: bool,
+        /// Make a headphone stand: a slim column with a rest for the headband.
+        /// Changes the height and base to suit, unless the config already
+        /// describes one.
+        #[arg(long)]
+        headphones: bool,
         /// Override the voxel size in mm (1.0 preview, 0.5 final).
         #[arg(short, long)]
         resolution: Option<f32>,
@@ -66,6 +71,7 @@ fn main() -> Result<()> {
             seed,
             count,
             random,
+            headphones,
             resolution,
             out,
             preview,
@@ -81,6 +87,9 @@ fn main() -> Result<()> {
             if let Some(r) = resolution {
                 params.resolution = r;
             }
+            if headphones {
+                params.make_headphone_stand();
+            }
             let first = seed.unwrap_or(params.seed);
             for s in first..first + count.max(1) {
                 params.seed = s;
@@ -89,6 +98,7 @@ fn main() -> Result<()> {
                     if params.combine.is_some() {
                         params.combine = Some(Combine::random(s));
                     }
+                    params.fit_styles();
                 }
                 let path = if count > 1 {
                     with_seed(&out, s)
@@ -154,7 +164,7 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
         );
     }
     if s.steady < 5.0 {
-        println!("  WARNING   may tip over: a speaker's weight would sit past the base");
+        println!("  WARNING   may tip over: the weight on top would sit past the base");
     }
     println!(
         "  printer   {}",

@@ -13,6 +13,7 @@ use stg_core::Params;
 use stg_core::generator::{
     Brutalist, Combine, Lattice, Pattern, Sculpture, Shape, Strands, Style, Way,
 };
+use stg_core::headphones::{self, Column, Curve, Headphones, Rest, fit_column};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
@@ -72,7 +73,7 @@ impl Tab {
         match self {
             Tab::Form => "The kind of shape between the plates",
             Tab::Mix => "Combine the form with a second style",
-            Tab::Top => "Top plate: size, shape and speaker arms",
+            Tab::Top => "Top plate and speaker arms, or the headband rest",
             Tab::Bottom => "Bottom plate: size, shape and feet",
             Tab::Position => "Distance between the plates, and moving or tilting the top one",
             Tab::Finish => "Weathering and mesh quality",
@@ -157,7 +158,11 @@ pub fn settings(
                 .on_hover_text("All tabs, except the mesh quality")
                 .clicked()
             {
+                let headphones = p.headphones.is_some();
                 *p = Params::default();
+                if headphones {
+                    p.make_headphone_stand();
+                }
                 rows.changed = true;
             }
         });
@@ -190,13 +195,23 @@ fn search_words(search: &str) -> Vec<String> {
 fn tab_settings(rows: &mut Rows, tab: Tab, p: &mut Params, quality: &mut Quality) {
     rows.tab = tab;
     match tab {
-        Tab::Form => style_ui(rows, "Style", &mut p.style),
+        Tab::Form => {
+            product_ui(rows, p);
+            if let Some(h) = &mut p.headphones {
+                column_ui(rows, &mut h.column);
+            }
+            style_ui(rows, "Style", &mut p.style, p.headphones.is_some());
+        }
         Tab::Mix => combine_ui(rows, p),
         Tab::Top | Tab::Bottom => {
             // Thicker plates grow outwards, so the form between them keeps its
             // height.
             let gap = p.gap();
-            if tab == Tab::Top {
+            if tab == Tab::Top
+                && let Some(h) = &mut p.headphones
+            {
+                rest_ui(rows, &mut h.rest, &mut p.top.rotation_deg);
+            } else if tab == Tab::Top {
                 arms_ui(rows, &mut p.top);
                 let bottom = p.bottom.profile.clone();
                 section_ui(rows, &mut p.top, Some(bottom));
@@ -218,24 +233,36 @@ fn tab_settings(rows: &mut Rows, tab: Tab, p: &mut Params, quality: &mut Quality
 
 /// Back to the defaults for one tab, leaving the others as they are.
 fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
-    let d = Params::default();
+    let mut d = Params::default();
+    let slim = p.headphones.is_some();
+    if slim {
+        d.height = headphones::HEIGHT;
+        d.bottom = Headphones::base();
+        d.headphones = Some(Headphones::default());
+    }
     let gap = p.gap();
     match tab {
         // Keeps the kind of form, which is the choice people came for.
         Tab::Form => {
-            p.style = defaults_of(&p.style);
+            p.style = defaults_of(&p.style, slim);
+            if let Some(h) = &mut p.headphones {
+                h.column = Column::default();
+            }
         }
         Tab::Mix => {
             if let Some(c) = &mut p.combine {
                 *c = Combine {
                     way: c.way,
-                    style: defaults_of(&c.style),
+                    style: defaults_of(&c.style, slim),
                     ..Default::default()
                 };
             }
         }
         // Where the plates are belongs to the Position tab.
         Tab::Top => {
+            if let Some(h) = &mut p.headphones {
+                h.rest = Rest::default();
+            }
             p.top = Section {
                 offset: p.top.offset,
                 ..d.top
@@ -266,21 +293,12 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
 }
 
 /// The same kind of style with its settings back at the defaults.
-fn defaults_of(style: &Style) -> Style {
-    match style {
-        Style::Strands(_) => Style::Strands(Strands::default()),
-        Style::Brutalist(_) => Style::Brutalist(Brutalist::default()),
-        Style::Lattice(l) => {
-            let (cell, cell_height) = l.pattern.suggested_cell();
-            Style::Lattice(Lattice {
-                pattern: l.pattern,
-                cell,
-                cell_height,
-                ..Default::default()
-            })
-        }
-        Style::Sculpture(a) => Style::Sculpture(Sculpture::new(a.shape)),
+fn defaults_of(style: &Style, slim: bool) -> Style {
+    let mut style = style.defaults();
+    if slim {
+        fit_column(&mut style);
     }
+    style
 }
 
 /// Lays out settings one per row, and leaves out those that don't match the
@@ -499,9 +517,19 @@ fn sentence(s: &str) -> String {
 
 /// Where the plates sit relative to each other.
 fn positions_ui(rows: &mut Rows, p: &mut Params) {
-    rows.section("Distance");
+    let headphones = p.headphones.is_some();
+    let named = |plate, rest| if headphones { rest } else { plate };
+    rows.section(named("Distance", "Height"));
     let mut gap = p.gap();
-    if rows.slider(
+    if headphones {
+        rows.slider(
+            &mut p.height,
+            120.0..=250.0,
+            "Height",
+            " mm",
+            "From the desk to the middle of the headband rest",
+        );
+    } else if rows.slider(
         &mut gap,
         10.0..=240.0,
         "Distance apart",
@@ -511,7 +539,7 @@ fn positions_ui(rows: &mut Rows, p: &mut Params) {
         p.set_gap(gap);
     }
 
-    rows.section("Move top plate");
+    rows.section(named("Move top plate", "Move headband rest"));
     // Only the difference matters, so slide the top plate against the bottom.
     for (axis, label, tip) in [
         (0, "Left / right", "Positive moves it right"),
@@ -523,7 +551,7 @@ fn positions_ui(rows: &mut Rows, p: &mut Params) {
         }
     }
 
-    rows.section("Tilt top plate");
+    rows.section(named("Tilt top plate", "Tilt headband rest"));
     for (axis, label, tip) in [
         (
             0,
@@ -551,6 +579,180 @@ fn positions_ui(rows: &mut Rows, p: &mut Params) {
         p.top.offset = p.bottom.offset;
         p.top_tilt_deg = [0.0, 0.0];
     }
+}
+
+/// What to make. Each kind keeps its own sizes while the app is open, so
+/// switching back and forth loses nothing.
+fn product_ui(rows: &mut Rows, p: &mut Params) {
+    rows.section("What to make");
+    let options = [
+        (
+            false,
+            "Speaker stand",
+            "Two plates with a form between them",
+        ),
+        (
+            true,
+            "Headphone stand",
+            "A slim column with a curved rest for the headband",
+        ),
+    ];
+    let now = p.headphones.is_some();
+    if rows.choice(2, Some(now), &options).is_none() {
+        return;
+    }
+    let id = |headphones: bool| egui::Id::unique(("other-product", headphones));
+    let (old, back) = rows.ui.data_mut(|d| {
+        d.insert_temp(id(now), p.clone());
+        (p.clone(), d.get_temp::<Params>(id(!now)))
+    });
+    if now {
+        p.make_speaker_stand();
+    } else {
+        p.make_headphone_stand();
+    }
+    let Some(back) = back else {
+        return;
+    };
+    p.height = back.height;
+    p.top_tilt_deg = back.top_tilt_deg;
+    p.top = back.top;
+    p.bottom = back.bottom;
+    p.headphones = back.headphones;
+    // The styles too, unless another kind has been picked since.
+    let same = |a: &Style, b: &Style| a.defaults() == b.defaults();
+    if same(&old.style, &back.style) {
+        p.style = back.style;
+    }
+    if let (Some(c), Some(b)) = (&mut p.combine, back.combine)
+        && same(&c.style, &b.style)
+    {
+        c.style = b.style;
+    }
+}
+
+/// The slim part of a headphone stand.
+fn column_ui(rows: &mut Rows, c: &mut Column) {
+    rows.section("Column");
+    let tip = "At the narrowest point";
+    rows.slider(&mut c.width, 15.0..=100.0, "Width", " mm", tip);
+    rows.slider(&mut c.depth, 15.0..=100.0, "Depth", " mm", tip);
+    rows.percent(
+        &mut c.flare_bottom,
+        0.0..=1.0,
+        "Widen at foot",
+        "0 goes straight down, 100 spreads to the edge of the base",
+    );
+    rows.percent(
+        &mut c.flare_top,
+        0.0..=1.0,
+        "Widen at top",
+        "0 goes straight up, 100 spreads to the edge of the headband rest",
+    );
+    rows.percent(
+        &mut c.waist,
+        0.1..=0.9,
+        "Waist height",
+        "How far up the column is narrowest",
+    );
+    rows.percent(
+        &mut c.roundness,
+        0.0..=1.0,
+        "Roundness",
+        "0 is a square column, 100 a round one. Some styles show it more than others.",
+    );
+}
+
+/// What the headband lies on.
+fn rest_ui(rows: &mut Rows, r: &mut Rest, turn: &mut f32) {
+    rows.section("Headband rest");
+    let options = Curve::ALL.map(|c| {
+        let tip = match c {
+            Curve::Arch => "Bends down at both ends, like the headband",
+            Curve::Saddle => "Arched, with the front and back edges swept up",
+            Curve::Cradle => "Arched, with a lip along the front and back",
+            Curve::Dome => "Rounded over in every direction",
+            Curve::Wings => "Arched, and wider at the ends",
+            Curve::Bar => "A straight, level bar",
+        };
+        (c, c.name(), tip)
+    });
+    if let Some(c) = rows.choice(3, r.curve(), &options) {
+        r.set_curve(c);
+    }
+
+    rows.section("Curves");
+    let most = r.most_arch().floor();
+    rows.slider(
+        &mut r.arch,
+        -most..=most,
+        "Along the band",
+        " mm",
+        "How far the ends drop below the middle, to follow the curve of the headband. \
+         Negative lifts the ends.",
+    );
+    let most = r.most_dish().floor();
+    rows.slider(
+        &mut r.dish,
+        -most..=most,
+        "Across the band",
+        " mm",
+        "Positive sweeps the front and back edges up, so the band settles in the middle. \
+         Negative rounds them down.",
+    );
+    rows.slider(
+        &mut r.lip,
+        0.0..=25.0,
+        "Lips",
+        " mm",
+        "Raised edges at the front and back that stop the band sliding off",
+    );
+    rows.percent(
+        &mut r.flare,
+        -0.6..=1.0,
+        "Widen at ends",
+        "Positive makes the ends wider than the middle, negative makes them narrower",
+    );
+
+    rows.section("Size");
+    let tip = "Along the headband, left to right";
+    if rows.slider(&mut r.length, 30.0..=200.0, "Length", " mm", tip) {
+        r.arch = r.arch.clamp(-r.most_arch(), r.most_arch());
+    }
+    let tip = "Across the headband, front to back. Most bands are under 50 mm wide.";
+    if rows.slider(&mut r.width, 15.0..=120.0, "Width", " mm", tip) {
+        r.dish = r.dish.clamp(-r.most_dish(), r.most_dish());
+    }
+    rows.slider(&mut r.thickness, 3.0..=30.0, "Thickness", " mm", "");
+    rows.slider(turn, -180.0..=180.0, "Rotation", "°", "");
+
+    rows.section("Edges and underside");
+    rows.percent(
+        &mut r.roundness,
+        0.0..=1.0,
+        "Round corners",
+        "Outline seen from above: 0 is square, 100 fully rounded",
+    );
+    rows.percent(
+        &mut r.soft_edges,
+        0.0..=1.0,
+        "Soft edges",
+        "Rounds the edges, so they don't press into soft headband pads",
+    );
+    rows.percent(
+        &mut r.support,
+        0.0..=1.0,
+        "Fill underneath",
+        "Fills in under the rest towards the column. 100 slopes at 45°, so the rest prints \
+         without supports. 0 leaves a thin wing.",
+    );
+    rows.slider(
+        &mut r.blend,
+        0.0..=30.0,
+        "Blend",
+        " mm",
+        "Fillet between the rest and the column",
+    );
 }
 
 /// How far the top plate gives way to arms that continue the form.
@@ -687,7 +889,10 @@ fn section_ui(rows: &mut Rows, s: &mut Section, copy: Option<Profile>) {
     }
 }
 
-fn style_ui(rows: &mut Rows, heading: &'static str, style: &mut Style) {
+/// `slim` keeps the sizes of a newly picked style small enough for the column
+/// of a headphone stand.
+fn style_ui(rows: &mut Rows, heading: &'static str, style: &mut Style, slim: bool) {
+    let before = style.defaults();
     rows.section(heading);
     let styles = [
         Style::Strands(Strands::default()),
@@ -707,10 +912,14 @@ fn style_ui(rows: &mut Rows, heading: &'static str, style: &mut Style) {
         Style::Lattice(l) => lattice_ui(rows, l),
         Style::Sculpture(a) => sculpture_ui(rows, a),
     }
+    if slim && style.defaults() != before {
+        fit_column(style);
+    }
 }
 
 /// A second style, and how it joins the first.
 fn combine_ui(rows: &mut Rows, p: &mut Params) {
+    let slim = p.headphones.is_some();
     rows.section("Combine two styles");
     let mut options = vec![(None, "Off", "Just the style on the Form tab")];
     options.extend(Way::ALL.map(|way| {
@@ -724,7 +933,14 @@ fn combine_ui(rows: &mut Rows, p: &mut Params) {
     }));
     let current = p.combine.as_ref().map(|c| c.way);
     match rows.choice(3, Some(current), &options) {
-        Some(Some(way)) => p.combine.get_or_insert_default().way = way,
+        Some(Some(way)) => {
+            let new = p.combine.is_none();
+            let c = p.combine.get_or_insert_default();
+            c.way = way;
+            if new && slim {
+                fit_column(&mut c.style);
+            }
+        }
         Some(None) => p.combine = None,
         None => {}
     }
@@ -770,8 +986,11 @@ fn combine_ui(rows: &mut Rows, p: &mut Params) {
     }
     if rows.button("Randomise", "A random second style, joined in a random way") {
         *c = Combine::random(random_seed());
+        if slim {
+            fit_column(&mut c.style);
+        }
     }
-    style_ui(rows, "Second style", &mut c.style);
+    style_ui(rows, "Second style", &mut c.style, slim);
 }
 
 fn brutalist_ui(rows: &mut Rows, b: &mut Brutalist) {
@@ -1213,6 +1432,48 @@ mod tests {
         assert_eq!(short_number(-119.7, 240.0), "-120");
         assert_eq!(short_number(-0.01, 240.0), "0");
         assert_eq!(short_number(0.25, 1.75), "0.25");
+    }
+
+    #[test]
+    fn drawing_a_headphone_stand_changes_nothing() {
+        for style in all_styles() {
+            let mut p = Params {
+                style,
+                ..Default::default()
+            };
+            p.make_headphone_stand();
+            for curve in Curve::ALL {
+                p.headphones.as_mut().unwrap().rest = Rest::new(curve);
+                let before = p.clone();
+                for tab in Tab::ALL {
+                    assert!(draw(Some(tab), "", &mut p) > 0, "{tab:?} is empty");
+                }
+                assert_eq!(p, before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_headphone_stand_has_its_own_settings() {
+        let mut p = Params::default();
+        assert_eq!(draw(None, "headband", &mut p), 1, "only the choice");
+        assert!(draw(None, "arms", &mut p) > 0);
+        p.make_headphone_stand();
+        assert!(draw(None, "headband", &mut p) > 3);
+        assert!(draw(None, "column", &mut p) >= 6);
+        assert_eq!(draw(None, "speaker arms", &mut p), 0);
+        for tab in Tab::ALL {
+            let (mut preview, mut export) = (1.0, 1.0);
+            let mut q = Quality {
+                preview: &mut preview,
+                export: &mut export,
+            };
+            reset(tab, &mut p, &mut q);
+            assert!(p.headphones.is_some() && p.validate().is_ok(), "{tab:?}");
+        }
+        let mut fresh = Params::default();
+        fresh.make_headphone_stand();
+        assert_eq!(p, fresh);
     }
 
     #[test]

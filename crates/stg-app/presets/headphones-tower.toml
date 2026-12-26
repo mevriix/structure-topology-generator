@@ -1,0 +1,40 @@
+seed = 3
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 120.0, corner_radius = 4.0 }
+end = { blend = 0.0, limbs = 5, rise = 45.0, reach = 15.0 }
+
+[headphones.column]
+width = 40.0
+depth = 34.0
+roundness = 0.0
+flare_bottom = 0.3
+flare_top = 0.5
+
+[headphones.rest]
+length = 100.0
+width = 44.0
+thickness = 9.0
+arch = 0.0
+dish = 0.0
+roundness = 0.0
+soft_edges = 0.3
+blend = 0.0
+
+[style]
+kind = "brutalist"
+levels = 6
+piers = 3
+pier_size = 14.0
+fins = 0.3
+slab_thickness = 7.0
+slab_scale = 1.1
+shift = 6.0
+rotation_step = 7.0
+rotation_jitter = 4.0
+core = 16.0
+voids = 0
+chamfer = 1.0
+blend = 0.0
