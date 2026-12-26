@@ -666,6 +666,18 @@ pub struct Extend {
 }
 
 impl Extend {
+    /// Carry `base` straight up from its slice at `from` to a height of `to`.
+    pub(crate) fn upwards(base: Node, from: f32, to: f32) -> Self {
+        let mut bounds = base.bounds();
+        bounds.max.z = to;
+        Self {
+            base,
+            from: (f32::NEG_INFINITY, from),
+            to: (bounds.min.z, to),
+            bounds,
+        }
+    }
+
     fn slice(&self, p: Vec3) -> Vec3 {
         p.truncate().extend(p.z.max(self.from.0).min(self.from.1))
     }

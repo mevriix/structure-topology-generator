@@ -1,0 +1,28 @@
+seed = 9
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 120.0, corner_radius = 45.0 }
+end = { blend = 1.0, limbs = 5, rise = 45.0, reach = 15.0 }
+
+[headphones.column]
+width = 44.0
+depth = 38.0
+waist = 0.5
+
+[headphones.rest]
+width = 54.0
+dish = 8.0
+roundness = 0.6
+
+[style]
+kind = "sculpture"
+shape = "ribbon"
+count = 4
+thickness = 6.5
+openness = 0.5
+reach = 0.5
+variation = 0.6
+detail = 0.6
+blend = 2.0

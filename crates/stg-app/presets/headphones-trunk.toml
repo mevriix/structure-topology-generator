@@ -1,0 +1,31 @@
+seed = 4
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "circle", radius = 58.0 }
+end = { blend = 1.0, limbs = 6, rise = 60.0, reach = 12.0 }
+
+[headphones.column]
+width = 36.0
+depth = 34.0
+flare_top = 0.8
+
+[headphones.rest]
+width = 56.0
+thickness = 10.0
+arch = 18.0
+dish = -11.0
+roundness = 1.0
+soft_edges = 1.0
+
+[style]
+kind = "sculpture"
+shape = "sinew"
+count = 5
+thickness = 8.0
+openness = 0.6
+reach = 0.6
+variation = 0.7
+detail = 0.7
+blend = 6.0

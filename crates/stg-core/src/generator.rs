@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::combine::Combined;
 pub use crate::combine::{Combine, Way};
 use crate::ends::{self, End};
+use crate::headphones::Headphones;
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
@@ -39,6 +40,11 @@ pub struct Params {
     /// A second style to join with the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub combine: Option<Combine>,
+    /// Makes a headphone stand: a slim column with a rest for the headband in
+    /// place of the top plate. Only the offset and rotation of [`Params::top`]
+    /// count then, and `height` is that of the middle of the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headphones: Option<Headphones>,
     /// Optional erosion, pitting and cracks on top of the style.
     pub weathering: Weathering,
     /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
@@ -83,6 +89,7 @@ impl Default for Params {
             },
             style: Style::default(),
             combine: None,
+            headphones: None,
             weathering: Weathering::default(),
             sharp_edges: true,
             min_tip: 1.5,
@@ -113,6 +120,16 @@ impl Style {
             Style::Brutalist(_) => "Brutalist",
             Style::Lattice(_) => "Lattice",
             Style::Sculpture(_) => "Sculpted",
+        }
+    }
+
+    /// The same kind of style with its settings back at the defaults.
+    pub fn defaults(&self) -> Style {
+        match self {
+            Style::Strands(_) => Style::Strands(Strands::default()),
+            Style::Brutalist(_) => Style::Brutalist(Brutalist::default()),
+            Style::Lattice(l) => Style::Lattice(Lattice::new(l.pattern)),
+            Style::Sculpture(a) => Style::Sculpture(Sculpture::new(a.shape)),
         }
     }
 
@@ -172,12 +189,21 @@ impl Params {
     /// Distance between the facing sides of the plates (at the centre of the
     /// top plate, if it's tilted), mm.
     pub fn gap(&self) -> f32 {
-        self.height - self.bottom.thickness - self.top.thickness
+        self.height - self.bottom.thickness - self.top_thickness()
     }
 
     /// Set the distance between the plates, keeping their thicknesses.
     pub fn set_gap(&mut self, gap: f32) {
-        self.height = gap + self.bottom.thickness + self.top.thickness;
+        self.height = gap + self.bottom.thickness + self.top_thickness();
+    }
+
+    /// Thickness of whatever the form holds up: the top plate, or the rest of
+    /// a headphone stand.
+    fn top_thickness(&self) -> f32 {
+        match &self.headphones {
+            Some(h) => h.rest.thickness,
+            None => self.top.thickness,
+        }
     }
 
     pub fn is_tilted(&self) -> bool {
@@ -211,8 +237,20 @@ impl Params {
         if !(0.0..=5.0).contains(&self.min_tip) {
             return Err("thinnest tip must be between 0 and 5 mm".into());
         }
+        if let Some(h) = &self.headphones {
+            h.validate(self)?;
+            let mut placed = self.clone();
+            placed.top = h.plate(&self.top);
+            pose::validate(&placed)?;
+            ends::validate(&placed)?;
+            return h.slim(self).validate_styles();
+        }
         pose::validate(self)?;
         ends::validate(self)?;
+        self.validate_styles()
+    }
+
+    fn validate_styles(&self) -> Result<(), String> {
         self.style.validate(self)?;
         if let Some(c) = &self.combine {
             c.validate(self)?;
@@ -225,6 +263,16 @@ impl Params {
         self.validate()?;
         let mut level = self.clone();
         let mut slide = Vec2::ZERO;
+        if let Some(h) = &self.headphones {
+            level.top = h.plate(&self.top);
+            let shape = level.build_headphone_stand(h);
+            slide = self.top.offset() - self.bottom.offset();
+            return Ok(if self.is_tilted() || slide != Vec2::ZERO {
+                Node::Pose(Box::new(Pose::new(shape, &level, slide)))
+            } else {
+                shape
+            });
+        }
         let second = self.combine.as_ref().map(|c| &c.style);
         if self.style.is_upright() || second.is_some_and(Style::is_upright) {
             slide = self.top.offset() - self.bottom.offset();
@@ -236,6 +284,69 @@ impl Params {
         } else {
             shape
         })
+    }
+
+    /// A headphone stand with its rest still level, straight above the base.
+    fn build_headphone_stand(&self, h: &Headphones) -> Node {
+        let mut rng = Rng::new(self.seed);
+        let slim = h.slim(self);
+        let (form, blend) = self.style.form(&slim, &mut rng);
+        let mut column = Node::smooth_union(form, blend);
+        if let Some(c) = &self.combine {
+            let mut r = rng.fork(0xC0B1);
+            let (other, other_blend) = c.style.form(&slim, &mut r);
+            // Leaves room for growth on the outside of the column.
+            let mut roomy = slim.clone();
+            roomy.bottom.profile = slim.bottom.profile.grown(8.0);
+            column = Node::Combined(Box::new(Combined::new(
+                &roomy,
+                c,
+                (column.clone(), column),
+                Node::smooth_union(other, other_blend),
+                &mut r.fork(1),
+            )));
+        }
+        let rest = h.saddle(self);
+        let column = h.flare(self, column);
+        let shape = if self.bottom.end.is_flat() {
+            let column = Node::intersect(
+                column,
+                Node::ZRange {
+                    z0: self.bottom.thickness - 1.0,
+                    z1: 1e6,
+                },
+            );
+            Node::smooth_union(vec![plate(&self.bottom, 0.0), column], blend)
+        } else {
+            ends::grow(self, column)
+        };
+        let shape = Node::intersect(shape, rest.below(h.rest.thickness * 0.4));
+        let top = rest.below(0.0);
+        let join = |shape: Node| {
+            let rest = Node::Saddle(Box::new(rest.clone()));
+            // The fillet mustn't raise bumps where the headband lies.
+            Node::intersect(
+                Node::smooth_union(vec![shape, rest], h.rest.blend),
+                top.clone(),
+            )
+        };
+        let w = &self.weathering;
+        let shape = if w.is_active() {
+            let field = Box::new(w.field(rng.fork(0xEA7).next_u64(), (0.0, self.height)));
+            let weather = |base: Node| Node::Weather {
+                base: Box::new(base),
+                field: field.clone(),
+            };
+            // The band lies on a curve, so all of the rest is kept smooth.
+            if w.protect_faces {
+                join(weather(shape))
+            } else {
+                weather(join(shape))
+            }
+        } else {
+            join(shape)
+        };
+        Node::intersect(shape, Node::ZRange { z0: 0.0, z1: 1e6 })
     }
 
     /// The shape with its top plate still level.
@@ -335,8 +446,14 @@ const SPEAKER_CENTRE: f32 = 130.0;
 
 /// See [`Stats::steady`].
 fn steadiness(p: &Params, mesh: &Mesh) -> f32 {
-    let seat = p.top.offset().extend(p.height - p.top.thickness)
-        + p.top_turn() * Vec3::Z * (p.top.thickness + SPEAKER_CENTRE);
+    // Headphones hang from the rest, so their weight is straight under it.
+    let load = if p.headphones.is_some() {
+        0.0
+    } else {
+        SPEAKER_CENTRE
+    };
+    let seat = p.top.offset().extend(p.height - p.top_thickness())
+        + p.top_turn() * Vec3::Z * (p.top_thickness() + load);
     let own = mesh.centroid();
     // Half planes along the edges of the footprint's outline, by direction.
     let floor: Vec<Vec2> = mesh
@@ -381,7 +498,7 @@ pub struct Stats {
     /// Voxel size actually used (it grows if the requested one would be too fine).
     pub voxel: f32,
     /// How far inside its footprint the weight stays, mm. Counts the stand
-    /// itself and a speaker on top; negative means it falls over.
+    /// itself and the speaker or headphones on it; negative means it falls over.
     pub steady: f32,
     pub fit: Fit,
 }
