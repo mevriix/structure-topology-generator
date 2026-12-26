@@ -242,7 +242,9 @@ cargo run --release -p stg-cli -- generate --preview -o stand.3mf
 ```
 
 That writes `stand.3mf` (open it in Bambu Studio), `stand.png` (a preview) and
-`stand.toml` (the exact parameters, so you can recreate the shape later).
+`stand.toml` (the exact parameters, so you can recreate the shape later). If
+`stand.toml` is the config you passed with `-c`, it's left alone and the
+parameters go to `stand-exact.toml`.
 
 More examples:
 

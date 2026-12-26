@@ -105,14 +105,14 @@ fn main() -> Result<()> {
                 } else {
                     out.clone()
                 };
-                run(&params, &path, preview)?;
+                run(&params, &path, config.as_deref(), preview)?;
             }
         }
     }
     Ok(())
 }
 
-fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
+fn run(params: &Params, out: &Path, config: Option<&Path>, preview: bool) -> Result<()> {
     let started = Instant::now();
     let g = generate(params).map_err(anyhow::Error::msg)?;
     if export::Format::from_path(out).is_none() {
@@ -125,7 +125,7 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
     export::write_file(&g.mesh, out, &name)
         .with_context(|| format!("writing {}", out.display()))?;
     // Save the exact parameters next to the mesh so any shape can be recreated.
-    let sidecar = out.with_extension("toml");
+    let sidecar = sidecar(out, config);
     fs::write(&sidecar, toml::to_string_pretty(params)?)?;
 
     if preview {
@@ -185,8 +185,44 @@ fn run(params: &Params, out: &Path, preview: bool) -> Result<()> {
     Ok(())
 }
 
+/// Where to save the parameters: beside the mesh, but never over the config
+/// they came from, whose comments and other settings would be lost.
+fn sidecar(out: &Path, config: Option<&Path>) -> PathBuf {
+    let usual = out.with_extension("toml");
+    let same = |config: &Path| match (config.canonicalize(), usual.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if config.is_some_and(same) {
+        let mut name = out.file_stem().unwrap_or_default().to_owned();
+        name.push("-exact.toml");
+        out.with_file_name(name)
+    } else {
+        usual
+    }
+}
+
 fn with_seed(path: &Path, seed: u64) -> PathBuf {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("shape");
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("3mf");
     path.with_file_name(format!("{stem}-{seed}.{ext}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_config_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("stg-cli-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("mine.toml");
+        fs::write(&config, "seed = 3 # my favourite").unwrap();
+        let out = dir.join("mine.3mf");
+        assert_eq!(sidecar(&out, Some(&config)), dir.join("mine-exact.toml"));
+        assert_eq!(sidecar(&out, None), config);
+        let other = dir.join("other.3mf");
+        assert_eq!(sidecar(&other, Some(&config)), dir.join("other.toml"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
