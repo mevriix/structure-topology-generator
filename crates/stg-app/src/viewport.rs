@@ -467,6 +467,11 @@ impl Renderer {
     }
 
     pub fn set_mesh(&mut self, device: &wgpu::Device, mesh: &Drawable) {
+        self.ball = mesh.ball;
+        if mesh.triangles.is_empty() {
+            self.mesh = None; // an empty buffer can't be drawn
+            return;
+        }
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("stg mesh vertices"),
             contents: bytemuck::cast_slice(&mesh.vertices),
@@ -482,7 +487,6 @@ impl Renderer {
             indices,
             count: mesh.triangles.len() as u32 * 3,
         });
-        self.ball = mesh.ball;
     }
 
     /// Draw the build plate grid and the build volume outline. The outline is

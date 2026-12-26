@@ -16,6 +16,7 @@ pub mod generator;
 pub mod headphones;
 pub mod lattice;
 pub mod limbs;
+mod limits;
 mod local;
 pub mod mesh;
 pub mod noise;

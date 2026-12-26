@@ -10,6 +10,7 @@ use crate::ends::{self, End};
 use crate::headphones::Headphones;
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
+use crate::limits;
 use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
 use crate::pose::{self, Pose};
 use crate::printer::{Fit, Printer};
@@ -217,6 +218,7 @@ impl Params {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        limits::check(self)?;
         if self.gap() <= 0.0 {
             return Err(format!(
                 "height {} mm leaves no room between the plates",
@@ -503,6 +505,12 @@ pub struct Stats {
     pub fit: Fit,
 }
 
+/// Most grid points for one shape. Enough for 0.5 mm over a stand that fills a
+/// P1S, and 0.25 mm over a mid-sized one. The memory needed goes by the surface:
+/// usually well under 1 GB, but over 2 GB for a big foam. Beyond this the voxel
+/// size grows, as [`Stats::voxel`] tells.
+const MAX_POINTS: usize = 450_000_000;
+
 pub fn generate(params: &Params) -> Result<Generated, String> {
     let shape = params.build()?;
     let out = mesh_sdf(
@@ -511,10 +519,13 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
             voxel: params.resolution,
             sharp: params.sharp_edges,
             min_tip: params.min_tip,
-            ..Default::default()
+            max_points: MAX_POINTS,
         },
     );
     let mut mesh = out.mesh;
+    if mesh.triangles.is_empty() {
+        return Err("nothing is left of the shape with these settings".into());
+    }
     // Weathering can cut off tiny loose crumbs.
     let (crumbs_removed, pieces) = mesh.remove_crumbs(0.01);
     mesh.drop_to_bed();

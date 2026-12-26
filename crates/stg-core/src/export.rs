@@ -1,8 +1,9 @@
 //! STL and 3MF writers. Both are in millimetres, which slicers assume.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rayon::prelude::*;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -35,11 +36,36 @@ pub fn write_file(mesh: &Mesh, path: &Path, name: &str) -> io::Result<()> {
             "unknown file type: use .stl or .3mf",
         )
     })?;
-    let file = BufWriter::new(File::create(path)?);
-    match format {
+    replace(path, |file| match format {
         Format::Stl => write_stl(mesh, file),
         Format::ThreeMf => write_3mf(mesh, name, file),
+    })
+}
+
+/// Write a file beside `path` and only then put it in its place, so that a full
+/// disk or closing the app halfway can't ruin what was there before.
+fn replace(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    // Of its own for each export, in case two go to the same place at once.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}-{n}.part", std::process::id()));
+    let part = PathBuf::from(part);
+
+    let written = File::create(&part).and_then(|file| {
+        let mut file = BufWriter::new(file);
+        write(&mut file)?;
+        file.flush()?;
+        file.get_ref().sync_all()
+    });
+    let done = written.and_then(|()| fs::rename(&part, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
     }
+    done
 }
 
 /// Binary STL.
@@ -168,6 +194,33 @@ mod tests {
         write_stl(&tetra(), &mut buf).unwrap();
         assert_eq!(buf.len(), 84 + 50 * 4);
         assert_eq!(u32::from_le_bytes(buf[80..84].try_into().unwrap()), 4);
+    }
+
+    #[test]
+    fn a_failed_export_leaves_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("stg-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shape.stl");
+        write_file(&tetra(), &path, "first").unwrap();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(before.len(), 84 + 50 * 4);
+
+        let failed = replace(&path, |file| {
+            file.write_all(b"half a file")?;
+            Err(io::Error::other("the disk is full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        // And a good one takes its place.
+        let one = Mesh {
+            triangles: vec![[0, 2, 1]],
+            ..tetra()
+        };
+        write_file(&one, &path, "second").unwrap();
+        assert_eq!(fs::read(&path).unwrap().len(), 84 + 50);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "left-overs");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
