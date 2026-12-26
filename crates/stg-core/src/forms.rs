@@ -630,7 +630,9 @@ fn pebbles(g: &Ground, a: &Sculpture, r: &mut Rng) -> Node {
     let n = a.count();
     let volume = 4.0 * g.small * g.small * g.span();
     // Big enough that this many fill the space.
-    let big = ((volume / n as f32).cbrt() * 0.74).clamp(a.thickness, g.small * 0.6);
+    // In a slim column, thick stones could need more room than there is.
+    let most = g.small * 0.6;
+    let big = ((volume / n as f32).cbrt() * 0.74).clamp(a.thickness.min(most), most);
     let flat = lerp(0.85, 0.42, a.reach);
     let mut stones: Vec<(Vec3, f32)> = Vec::new();
     let small = (a.detail * 1.6 * n as f32) as usize;

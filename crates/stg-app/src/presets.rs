@@ -64,8 +64,8 @@ const BUILT_IN: [(&str, &str); 21] = [
 ];
 
 /// The ready-made ones offered as starting points in simple mode, each of a
-/// different kind.
-const LOOKS: [&str; 8] = [
+/// different kind: first for speaker stands, then for headphone stands.
+const LOOKS: [&str; 14] = [
     "Sinew cradle",
     "Melted wax",
     "Swept blades",
@@ -74,6 +74,12 @@ const LOOKS: [&str; 8] = [
     "Folded paper",
     "Basalt cliff",
     "Stacked slabs",
+    "Twin ribbons",
+    "Trunk",
+    "Hourglass",
+    "Lattice mast",
+    "Block tower",
+    "Draped",
 ];
 
 /// Pixels along each side of a card's picture; enough for a sharp card on a
@@ -249,14 +255,23 @@ impl Presets {
         action
     }
 
-    /// The starting points for simple mode. They leave the plates alone, and
+    /// The starting points for simple mode, for the kind of stand being made.
+    /// They leave the plates alone, and
     /// the outline stays on the one in use while its sliders are moved.
     pub fn looks_ui(&mut self, ui: &mut egui::Ui, current: &Params) -> Option<Action> {
         let mut action = self.prepare(ui.ctx());
         heading(ui, "Start from");
-        let fitted = |p: &Preset| fit(&p.params, current, true);
+        let fitted = |p: &Preset| Params {
+            // The column and rest are part of the look.
+            headphones: p.params.headphones.clone(),
+            ..fit(&p.params, current, true)
+        };
+        let headphones = current.headphones.is_some();
+        let looks = self
+            .looks()
+            .filter(|p| p.params.headphones.is_some() == headphones);
         let on = |p: &Params| same_kind(p, current);
-        if let Some(Click::Pick(p)) = cards(ui, self.looks(), LOOK_COLUMNS, on, fitted) {
+        if let Some(Click::Pick(p)) = cards(ui, looks, LOOK_COLUMNS, on, fitted) {
             action = Some(Action::Apply(p));
         }
         action

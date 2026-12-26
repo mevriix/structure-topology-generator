@@ -617,7 +617,7 @@ fn positions_ui(rows: &mut Rows, p: &mut Params) {
 
 /// What to make. Each kind keeps its own sizes while the app is open, so
 /// switching back and forth loses nothing.
-fn product_ui(rows: &mut Rows, p: &mut Params) {
+pub(crate) fn product_ui(rows: &mut Rows, p: &mut Params) {
     rows.section("What to make");
     let options = [
         (
@@ -697,8 +697,8 @@ fn column_ui(rows: &mut Rows, c: &mut Column) {
     );
 }
 
-/// What the headband lies on.
-fn rest_ui(rows: &mut Rows, r: &mut Rest, turn: &mut f32) {
+/// The ready-made curves for the headband rest.
+pub(crate) fn curve_ui(rows: &mut Rows, r: &mut Rest) {
     rows.section("Headband rest");
     let options = Curve::ALL.map(|c| {
         let tip = match c {
@@ -714,6 +714,11 @@ fn rest_ui(rows: &mut Rows, r: &mut Rest, turn: &mut f32) {
     if let Some(c) = rows.choice(3, r.curve(), &options) {
         r.set_curve(c);
     }
+}
+
+/// What the headband lies on.
+fn rest_ui(rows: &mut Rows, r: &mut Rest, turn: &mut f32) {
+    curve_ui(rows, r);
 
     rows.section("Curves");
     let most = r.most_arch().floor();
