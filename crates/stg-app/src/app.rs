@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use stg_core::Params;
 use stg_core::generator::{Combine, Sculpture, Stats, Style};
 
-use crate::panel::{self, Tab};
+use crate::panel::{self, Mode, Tab};
 use crate::presets::{self, Presets};
+use crate::simple::{self, Simple};
 use crate::viewport::{Camera, Renderer};
 use crate::worker::{Outcome, Worker};
 
@@ -31,7 +32,8 @@ pub(crate) struct Settings {
     /// Regenerate automatically whenever a parameter changes.
     auto_update: bool,
     last_folder: Option<PathBuf>,
-    /// The settings tab that's open.
+    mode: Mode,
+    /// The settings tab that's open in advanced mode.
     tab: Tab,
     /// Picking a preset leaves the plates as they are.
     keep_plates: bool,
@@ -45,6 +47,7 @@ impl Default for Settings {
             export_resolution: 0.5,
             auto_update: true,
             last_folder: None,
+            mode: Mode::default(),
             tab: Tab::default(),
             keep_plates: false,
         }
@@ -56,6 +59,7 @@ pub struct App {
     /// What's typed in the "find a setting" box.
     search: String,
     presets: Presets,
+    simple: Simple,
     /// Settings from before each preset that was picked, latest last.
     before_presets: Vec<Params>,
     worker: Worker,
@@ -91,6 +95,7 @@ impl App {
             s,
             search: String::new(),
             presets: Presets::new(eframe::storage_dir(APP_NAME).map(|d| d.join("presets"))),
+            simple: Simple::default(),
             before_presets: Vec::new(),
             worker: Worker::new(),
             renderer,
@@ -344,6 +349,11 @@ impl App {
         }
         let mut changed = false;
 
+        if panel::mode_switch(ui, &mut self.s.mode) {
+            self.search.clear();
+            self.presets.open = false;
+        }
+        ui.add_space(4.0);
         let searching = !self.search.trim().is_empty();
         ui.horizontal(|ui| {
             let on = self.presets.open && !searching;
@@ -361,7 +371,9 @@ impl App {
         ui.add_space(4.0);
         let searching = !self.search.trim().is_empty();
         let show_presets = self.presets.open && !searching;
-        if panel::tab_bar(ui, &mut self.s.tab, searching || show_presets) {
+        if self.s.mode == Mode::Advanced
+            && panel::tab_bar(ui, &mut self.s.tab, searching || show_presets)
+        {
             self.search.clear();
             self.presets.open = false;
         }
@@ -379,6 +391,12 @@ impl App {
             if let Some(action) = action {
                 self.preset_action(action, &ctx);
             }
+            return;
+        }
+
+        // Searching looks through every setting, whatever the mode.
+        if self.s.mode == Mode::Simple && !searching {
+            self.simple_settings(ui);
             return;
         }
 
@@ -407,6 +425,50 @@ impl App {
         self.frame_next |= self.s.params.headphones.is_some() != headphones;
 
         if changed && self.s.auto_update {
+            self.start_preview(&ctx);
+        }
+    }
+
+    fn simple_settings(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let mut action = None;
+        let mut changed = false;
+        egui::ScrollArea::vertical()
+            .id_salt("simple")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Room for the scroll bar beside the number boxes.
+                ui.set_max_width(ui.available_width() - 8.0);
+                action = self.presets.looks_ui(ui, &self.s.params);
+                changed = self.simple.ui(ui, &mut self.s.params);
+                ui.add_space(12.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Reset sliders")
+                        .on_hover_text("Look and ends back to how they started; the size stays")
+                        .clicked()
+                    {
+                        let look = self.presets.look_of(&self.s.params);
+                        simple::reset(&mut self.s.params, look);
+                        changed = true;
+                    }
+                    let undo = egui::Button::new("Undo pick");
+                    if ui
+                        .add_enabled(!self.before_presets.is_empty(), undo)
+                        .on_hover_text(
+                            "Back to the settings from before the last picture you picked",
+                        )
+                        .clicked()
+                    {
+                        action = Some(presets::Action::Undo);
+                    }
+                });
+                ui.add_space(8.0);
+            });
+        if let Some(action) = action {
+            self.preset_action(action, &ctx);
+        } else if changed && self.s.auto_update {
             self.start_preview(&ctx);
         }
     }

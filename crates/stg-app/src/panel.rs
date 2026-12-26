@@ -25,6 +25,40 @@ const LABEL_WIDTH: f32 = 108.0;
 /// Width of the number boxes; fits "-99.5 mm".
 const VALUE_WIDTH: f32 = 72.0;
 
+/// How much of the settings is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// A few sliders that each move several settings; see [`crate::simple`].
+    #[default]
+    Simple,
+    /// Every setting, in tabs.
+    Advanced,
+}
+
+/// The switch between the modes. Returns whether it was clicked.
+pub fn mode_switch(ui: &mut egui::Ui, current: &mut Mode) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let size = [(ui.available_width() - 4.0) / 2.0, 28.0];
+        for (mode, name, tip) in [
+            (
+                Mode::Simple,
+                "Simple",
+                "A few sliders that each change several settings together",
+            ),
+            (Mode::Advanced, "Advanced", "Every setting on its own"),
+        ] {
+            let button = egui::Button::selectable(*current == mode, name).frame_when_inactive(true);
+            if ui.add_sized(size, button).on_hover_text(tip).clicked() {
+                *current = mode;
+                clicked = true;
+            }
+        }
+    });
+    clicked
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tab {
     #[default]
@@ -293,7 +327,7 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
 }
 
 /// The same kind of style with its settings back at the defaults.
-fn defaults_of(style: &Style, slim: bool) -> Style {
+pub(crate) fn defaults_of(style: &Style, slim: bool) -> Style {
     let mut style = style.defaults();
     if slim {
         fit_column(&mut style);
@@ -303,7 +337,7 @@ fn defaults_of(style: &Style, slim: bool) -> Style {
 
 /// Lays out settings one per row, and leaves out those that don't match the
 /// search.
-struct Rows<'a> {
+pub(crate) struct Rows<'a> {
     ui: &'a mut egui::Ui,
     /// Measured once, so a row that's too wide can't widen those after it.
     width: f32,
@@ -313,11 +347,11 @@ struct Rows<'a> {
     /// The heading drawn last, so each appears once and only above a match.
     drawn: Option<(Tab, &'static str)>,
     shown: usize,
-    changed: bool,
+    pub(crate) changed: bool,
 }
 
 impl<'a> Rows<'a> {
-    fn new(ui: &'a mut egui::Ui, words: &'a [String]) -> Self {
+    pub(crate) fn new(ui: &'a mut egui::Ui, words: &'a [String]) -> Self {
         Self {
             width: ui.available_width(),
             ui,
@@ -331,7 +365,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Starts a group; the heading appears with its first visible row.
-    fn section(&mut self, name: &'static str) {
+    pub(crate) fn section(&mut self, name: &'static str) {
         self.section = name;
     }
 
@@ -361,7 +395,7 @@ impl<'a> Rows<'a> {
 
     /// The name on the left, a slider filling the middle, the number on the
     /// right. Returns whether it changed.
-    fn slider<N: Numeric>(
+    pub(crate) fn slider<N: Numeric>(
         &mut self,
         value: &mut N,
         range: RangeInclusive<N>,

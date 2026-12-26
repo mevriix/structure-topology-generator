@@ -427,7 +427,9 @@ impl Struts {
 
     fn weight(&self, i: usize, p: Vec3, nearest: f32, limit: f32) -> f32 {
         let node = &self.tree[i];
-        if node.bounds.distance(p) >= limit {
+        // Deep inside a thick bar the limit is negative, but the distance to the
+        // box round the bar is never less than 0.
+        if node.bounds.distance(p) >= limit.max(f32::MIN_POSITIVE) {
             return 0.0;
         }
         if node.right == 0 {
@@ -604,6 +606,22 @@ mod tests {
 
     fn with(pattern: Pattern) -> Lattice {
         Lattice::new(pattern)
+    }
+
+    #[test]
+    fn thick_bars_with_small_fillets_stay_solid() {
+        for pattern in [Pattern::Cubic, Pattern::Diamond, Pattern::Octet] {
+            let p = params(Lattice {
+                thickness_bottom: 16.0,
+                thickness_top: 13.0,
+                blend: 1.0,
+                ..with(pattern)
+            });
+            let s = generate(&p).unwrap().stats;
+            let height = s.bounds.size().z;
+            assert_eq!(s.pieces, 1, "{pattern:?}");
+            assert!((height - p.height).abs() < 1.0, "{pattern:?}: {height} mm");
+        }
     }
 
     /// Places where air would be caught if the shape is cast upside
