@@ -439,8 +439,11 @@ impl App {
             .show(ui, |ui| {
                 // Room for the scroll bar beside the number boxes.
                 ui.set_max_width(ui.available_width() - 8.0);
+                changed = simple::product(ui, &mut self.s.params);
+                // The other kind of stand is a very different size.
+                self.frame_next |= changed;
                 action = self.presets.looks_ui(ui, &self.s.params);
-                changed = self.simple.ui(ui, &mut self.s.params);
+                changed |= self.simple.ui(ui, &mut self.s.params);
                 ui.add_space(12.0);
                 ui.separator();
                 ui.horizontal(|ui| {

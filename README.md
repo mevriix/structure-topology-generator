@@ -221,6 +221,12 @@ settings together:
 
 ![What the sliders do](docs/simple-sliders.png)
 
+For a headphone stand, choose it under **What to make**. The pictures are then
+headphone stands, *Slim ↔ Sturdy* takes the place of the arms, and you can pick
+the curve of the headband rest.
+
+![Headphone stands in simple mode](docs/simple-headphones.png)
+
 Hover over a slider to see which settings it moves; that depends on the style.
 Both modes work on the same settings, so you can rough out a look in simple mode
 and fine-tune it in advanced mode, or the other way round. Moving a slider back

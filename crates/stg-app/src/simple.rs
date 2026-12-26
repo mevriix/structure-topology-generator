@@ -9,10 +9,11 @@
 use eframe::egui::{self, RichText, Slider};
 use stg_core::Params;
 use stg_core::generator::{Sculpture, Style};
+use stg_core::headphones::{Column, Headphones};
 use stg_core::section::Profile;
 use stg_core::weathering::Weathering;
 
-use crate::panel::{Rows, defaults_of};
+use crate::panel::{Rows, curve_ui, defaults_of, product_ui};
 
 /// Room for the words at either end of a dial.
 const WORD_WIDTH: f32 = 64.0;
@@ -26,6 +27,8 @@ enum Dial {
     Age,
     Feet,
     Arms,
+    /// The column of a headphone stand.
+    Column,
 }
 
 impl Dial {
@@ -37,8 +40,15 @@ impl Dial {
         Dial::Detail,
         Dial::Age,
     ];
-    /// Those that change how the shape meets the desk and the speaker.
-    const ENDS: [Dial; 2] = [Dial::Feet, Dial::Arms];
+
+    /// Those that change how the shape meets the desk and what stands on it.
+    fn ends(p: &Params) -> [Dial; 2] {
+        if p.headphones.is_some() {
+            [Dial::Column, Dial::Feet]
+        } else {
+            [Dial::Feet, Dial::Arms]
+        }
+    }
 
     /// What it's like at 0 and at 1.
     fn words(self) -> (&'static str, &'static str) {
@@ -50,6 +60,7 @@ impl Dial {
             Dial::Age => ("New", "Ancient"),
             Dial::Feet => ("Flat base", "Feet"),
             Dial::Arms => ("Flat top", "Arms"),
+            Dial::Column => ("Slim", "Sturdy"),
         }
     }
 
@@ -57,11 +68,14 @@ impl Dial {
     fn slots(self, p: &mut Params) -> Vec<Slot<'_>> {
         match self {
             Dial::Age => {
+                // Slim columns would crumble to pieces.
+                let deep = if p.headphones.is_some() { 0.5 } else { 1.0 };
+                let to = |most: f32| [0.0, most * deep / 2.0, most * deep];
                 let w = &mut p.weathering;
                 return vec![
-                    Slot::new("erosion depth", &mut w.erosion, [0.0, 1.75, 3.5]),
-                    Slot::new("pit size", &mut w.pitting, [0.0, 1.0, 2.0]),
-                    Slot::new("crack depth", &mut w.cracks, [0.0, 1.75, 3.5]),
+                    Slot::new("erosion depth", &mut w.erosion, to(3.5)),
+                    Slot::new("pit size", &mut w.pitting, to(2.0)),
+                    Slot::new("crack depth", &mut w.cracks, to(3.5)),
                     Slot::new("erosion size", &mut w.erosion_scale, [14.0, 16.0, 18.0]).follower(),
                     Slot::new("pit density", &mut w.pit_density, [0.25, 0.32, 0.4]).follower(),
                     Slot::new("crack width", &mut w.crack_width, [1.2, 1.6, 2.0]).follower(),
@@ -82,13 +96,64 @@ impl Dial {
                     Slot::new("height up sides", &mut e.rise, [35.0, 50.0, 75.0]).follower(),
                 ];
             }
+            Dial::Column => {
+                let Some(h) = &mut p.headphones else {
+                    return Vec::new();
+                };
+                let c = &mut h.column;
+                let d = Column::default();
+                return vec![
+                    Slot::new("column width", &mut c.width, [30.0, d.width, 62.0]),
+                    Slot::new("column depth", &mut c.depth, [28.0, d.depth, 56.0]),
+                    Slot::new(
+                        "widen at foot",
+                        &mut c.flare_bottom,
+                        [0.25, d.flare_bottom, 0.8],
+                    )
+                    .follower(),
+                ];
+            }
             _ => {}
         }
+        let slim = p.headphones.is_some();
         let second = p.combine.as_mut().map(|c| &mut c.style);
         std::iter::once(&mut p.style)
             .chain(second)
-            .flat_map(|style| self.style_slots(style))
+            .flat_map(|style| {
+                let kind = style.clone();
+                let mut slots = self.style_slots(style);
+                if slim {
+                    self.fit(&mut slots, &kind);
+                }
+                slots
+            })
             .collect()
+    }
+
+    /// Shrinks the ranges as much as the style's defaults shrink to suit the
+    /// column of a headphone stand.
+    fn fit(self, slots: &mut [Slot], style: &Style) {
+        let mut wide = defaults_of(style, false);
+        let mut slim = defaults_of(style, true);
+        let (wide, slim) = (self.style_slots(&mut wide), self.style_slots(&mut slim));
+        for ((slot, wide), slim) in slots.iter_mut().zip(wide).zip(slim) {
+            if wide.get() > 0.0 {
+                let by = slim.get() / wide.get();
+                slot.at = slot.at.map(|v| v * by);
+                match slot.name {
+                    // Parts can't be thicker than half of the slimmest column,
+                    // or too thin to print.
+                    "thickness" => {
+                        slot.at[0] = slot.at[0].max(2.5);
+                        slot.at[2] = slot.at[2].min(10.8);
+                    }
+                    // More would close up the gaps in some shapes, leaving
+                    // hollows inside.
+                    "blend" => slot.at[2] = slot.at[2].min(9.0),
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// The middle of each range is the style's own default wherever that
@@ -199,7 +264,7 @@ impl Dial {
                 }
             }
             // Handled by `slots`: they don't depend on the style.
-            (_, Dial::Age | Dial::Feet | Dial::Arms) => Vec::new(),
+            (_, Dial::Age | Dial::Feet | Dial::Arms | Dial::Column) => Vec::new(),
         }
     }
 
@@ -400,11 +465,21 @@ impl Simple {
                 style_name(&c.style)
             ));
         }
-        heading(ui, "Ends");
-        for dial in Dial::ENDS {
+        heading(
+            ui,
+            if p.headphones.is_some() {
+                "Stand"
+            } else {
+                "Ends"
+            },
+        );
+        for dial in Dial::ends(p) {
             changed |= self.dial_ui(ui, dial, p);
         }
         let mut rows = Rows::new(ui, &[]);
+        if let Some(h) = &mut p.headphones {
+            curve_ui(&mut rows, &mut h.rest);
+        }
         size_ui(&mut rows, p);
         changed | rows.changed
     }
@@ -441,6 +516,14 @@ impl Simple {
     }
 }
 
+/// The choice between a speaker stand and a headphone stand. Returns whether
+/// it changed.
+pub fn product(ui: &mut egui::Ui, p: &mut Params) -> bool {
+    let mut rows = Rows::new(ui, &[]);
+    product_ui(&mut rows, p);
+    rows.changed
+}
+
 /// Puts the sliders back: to those of `look`, or else to the style's defaults.
 /// Sizes and the seed stay.
 pub fn reset(p: &mut Params, look: Option<&Params>) {
@@ -450,8 +533,7 @@ pub fn reset(p: &mut Params, look: Option<&Params>) {
         p.weathering = look.weathering.clone();
         p.top.end = look.top.end.clone();
         p.bottom.end = look.bottom.end.clone();
-        // The look is a speaker stand's, so its parts may be too big.
-        p.fit_styles();
+        p.headphones = look.headphones.clone();
         return;
     }
     let d = Params::default();
@@ -463,12 +545,18 @@ pub fn reset(p: &mut Params, look: Option<&Params>) {
     p.weathering = Weathering::default();
     p.top.end = d.top.end;
     p.bottom.end = d.bottom.end;
+    if slim {
+        p.headphones = Some(Headphones::default());
+    }
 }
 
-/// Whether both have the same kind of style, whatever its settings.
+/// Whether both make the same thing in the same kind of style, whatever the
+/// settings.
 pub fn same_kind(a: &Params, b: &Params) -> bool {
     let second = |p: &Params| p.combine.as_ref().map(|c| style_name(&c.style));
-    style_name(&a.style) == style_name(&b.style) && second(a) == second(b)
+    a.headphones.is_some() == b.headphones.is_some()
+        && style_name(&a.style) == style_name(&b.style)
+        && second(a) == second(b)
 }
 
 /// The shape or pattern where the style has several.
@@ -507,6 +595,10 @@ fn scale(profile: &mut Profile, axis: usize, by: f32) {
 /// top one.
 fn size_ui(rows: &mut Rows, p: &mut Params) {
     rows.section("Size");
+    if p.headphones.is_some() {
+        headphone_size_ui(rows, p);
+        return;
+    }
     let stretches = matches!(p.top.profile, Profile::Rect { .. });
     let axes = [
         (0, "Width", "Left to right, where the speaker stands"),
@@ -533,13 +625,37 @@ fn size_ui(rows: &mut Rows, p: &mut Params) {
     );
 }
 
+/// The rest's own size is left to the curves; only the base and height matter
+/// for where the stand goes.
+fn headphone_size_ui(rows: &mut Rows, p: &mut Params) {
+    let stretches = matches!(p.bottom.profile, Profile::Rect { .. });
+    let axes = [
+        (0, "Base width", "Left to right on the desk"),
+        (1, "Base depth", "Front to back on the desk"),
+    ];
+    for (axis, name, tip) in axes.into_iter().take(if stretches { 2 } else { 1 }) {
+        let old = size_of(&p.bottom.profile)[axis];
+        let mut new = old;
+        if rows.slider(&mut new, 60.0..=256.0, name, " mm", tip) {
+            scale(&mut p.bottom.profile, axis, new / old);
+        }
+    }
+    rows.slider(
+        &mut p.height,
+        120.0..=250.0,
+        "Height",
+        " mm",
+        "From the desk to the middle of the headband rest",
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use stg_core::generate;
     use stg_core::generator::{Brutalist, Combine, Lattice, Pattern, Shape, Strands};
 
-    const ALL: [Dial; 7] = [
+    const ALL: [Dial; 8] = [
         Dial::Weight,
         Dial::Energy,
         Dial::Edges,
@@ -547,6 +663,7 @@ mod tests {
         Dial::Age,
         Dial::Feet,
         Dial::Arms,
+        Dial::Column,
     ];
 
     fn every_kind() -> Vec<Params> {
@@ -571,11 +688,29 @@ mod tests {
         all
     }
 
+    fn every_headphone_stand() -> Vec<Params> {
+        let mut all = every_kind();
+        all.iter_mut().for_each(Params::make_headphone_stand);
+        all
+    }
+
+    #[test]
+    fn headphone_stands_start_in_the_middle() {
+        for p in every_headphone_stand() {
+            for dial in [Dial::Weight, Dial::Column] {
+                let at = dial.read(&p);
+                let kind = style_name(&p.style);
+                assert!((at - 0.5).abs() < 0.1, "{kind} {dial:?}: {at}");
+            }
+        }
+    }
+
     #[test]
     fn a_dial_stays_where_it_is_put_and_moves_no_other() {
-        for start in every_kind() {
+        for start in every_kind().into_iter().chain(every_headphone_stand()) {
             let kind = style_name(&start.style);
-            for dial in ALL {
+            let without = start.headphones.is_none().then_some(Dial::Column);
+            for dial in ALL.into_iter().filter(|&d| Some(d) != without) {
                 for to in [0.0, 0.2, 0.5, 0.77, 1.0] {
                     let mut p = start.clone();
                     dial.turn(&mut p, to);
@@ -660,24 +795,38 @@ mod tests {
 
     #[test]
     fn the_ends_of_every_dial_make_sound_shapes() {
-        for start in every_kind() {
+        let mut bad = Vec::new();
+        for start in every_kind().into_iter().chain(every_headphone_stand()) {
             // Not the age, which is slow, and looks the same on every style.
-            for dial in [Dial::Weight, Dial::Energy, Dial::Edges, Dial::Detail] {
+            let column = start.headphones.is_some().then_some(Dial::Column);
+            for dial in [Dial::Weight, Dial::Energy, Dial::Edges, Dial::Detail]
+                .into_iter()
+                .chain(column)
+            {
                 for to in [0.0, 1.0] {
                     let mut p = start.clone();
                     dial.turn(&mut p, to);
-                    let name = format!("{} {dial:?} at {to}", style_name(&p.style));
-                    let s = generate(&p).unwrap_or_else(|e| panic!("{name}: {e}")).stats;
-                    assert_eq!(s.pieces, 1, "{name} is in pieces");
-                    assert!(s.fit.fits, "{name} doesn't fit the printer");
+                    let thing = if p.headphones.is_some() {
+                        "headphone "
+                    } else {
+                        ""
+                    };
+                    let name = format!("{thing}{} {dial:?} at {to}", style_name(&p.style));
+                    match generate(&p).map(|g| g.stats) {
+                        Err(e) => bad.push(format!("{name}: {e}")),
+                        Ok(s) if s.pieces != 1 => bad.push(format!("{name}: {} pieces", s.pieces)),
+                        Ok(s) if !s.fit.fits => bad.push(format!("{name}: too big")),
+                        Ok(_) => {}
+                    }
                 }
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]
     fn drawing_changes_nothing() {
-        for start in every_kind() {
+        for start in every_kind().into_iter().chain(every_headphone_stand()) {
             let mut p = start.clone();
             let mut changed = false;
             egui::__run_test_ui(|ui| changed |= Simple::default().ui(ui, &mut p));
