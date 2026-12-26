@@ -1,0 +1,28 @@
+seed = 6
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "rect", width = 130.0, depth = 120.0, corner_radius = 45.0 }
+end = { blend = 0.0, limbs = 5, rise = 45.0, reach = 15.0 }
+
+[headphones.column]
+width = 40.0
+depth = 34.0
+
+[headphones.rest]
+width = 64.0
+dish = 0.0
+lip = 9.0
+roundness = 0.35
+
+[style]
+kind = "lattice"
+pattern = "diamond"
+cell = 24.0
+cell_height = 24.0
+thickness_bottom = 5.5
+thickness_top = 5.0
+blend = 2.0
+irregularity = 0.2
+twist_deg = 60.0

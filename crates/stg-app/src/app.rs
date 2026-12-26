@@ -150,6 +150,7 @@ impl App {
         if self.s.params.combine.is_some() {
             self.s.params.combine = Some(Combine::random(self.s.params.seed));
         }
+        self.s.params.fit_styles();
         self.start_preview(ctx);
     }
 
@@ -401,6 +402,7 @@ impl App {
 
         // Each tab keeps its own scroll position.
         let id = (self.s.tab, searching);
+        let headphones = self.s.params.headphones.is_some();
         egui::ScrollArea::vertical()
             .id_salt(format!("settings-{id:?}"))
             .auto_shrink([false, false])
@@ -419,6 +421,8 @@ impl App {
                 );
                 ui.add_space(8.0);
             });
+        // The other kind of stand is a very different size.
+        self.frame_next |= self.s.params.headphones.is_some() != headphones;
 
         if changed && self.s.auto_update {
             self.start_preview(&ctx);
@@ -538,8 +542,8 @@ impl App {
                     ui.separator();
                     ui.colored_label(Color32::from_rgb(200, 40, 40), "✖ may tip over")
                         .on_hover_text(
-                            "A speaker's weight would sit too close to the edge of the base. \
-                             Move or tilt the top plate less, or widen the base.",
+                            "The weight on top would sit too close to the edge of the base. \
+                             Move or tilt the top less, or widen the base.",
                         );
                 }
                 if s.pieces > 1 {

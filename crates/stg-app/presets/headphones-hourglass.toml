@@ -1,0 +1,30 @@
+seed = 13
+height = 235.0
+
+[bottom]
+thickness = 8.0
+profile = { shape = "circle", radius = 64.0 }
+end = { blend = 0.0, limbs = 5, rise = 45.0, reach = 15.0 }
+
+[headphones.column]
+width = 40.0
+depth = 40.0
+roundness = 1.0
+flare_bottom = 0.75
+flare_top = 0.8
+waist = 0.6
+
+[headphones.rest]
+length = 90.0
+width = 52.0
+
+[style]
+kind = "sculpture"
+shape = "ribs"
+count = 18
+thickness = 5.0
+openness = 0.5
+reach = 0.5
+variation = 0.4
+detail = 0.6
+blend = 2.5

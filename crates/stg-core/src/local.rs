@@ -107,6 +107,7 @@ impl<'a> Local<'a> {
                 Node::Grain(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Pose(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Extend(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
+                Node::Flared(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Curl(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Combined(c) => combined(c, &c.parts().map(Local::Whole), p, r),
                 _ => (Local::Whole(n), n.bound_range(p)),
@@ -287,6 +288,8 @@ mod tests {
             p.bottom.end = End::feet(1.0);
             p.top.end = End::arms(1.0);
             check(&format!("flowing {name}"), &p);
+            p.make_headphone_stand();
+            check(&format!("headphone {name}"), &p);
         }
     }
 

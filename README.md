@@ -17,6 +17,7 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 4 | Lattices: bar and curved-sheet patterns | **done** |
 | 5 | Sculpted: eighteen randomised, richly detailed shapes | **done** |
 | 6 | Combining any two styles in one shape | **done** |
+| 7 | Headphone stands | **done** |
 
 ## Styles
 
@@ -108,6 +109,30 @@ style is on, **Surprise me** randomises that and the way they join too. With *Me
 up*, speaker arms match the style at the top; otherwise feet and arms match the
 first style.
 
+## Headphone stands
+
+![Headphone stands](docs/headphone-stands.png)
+
+Pick **Headphone stand** under *What to make* on the **Form** tab. Any style, or
+two combined, then fills a slim column that widens towards a base and a curved
+rest for the headband. The bottom row above shows the six ready-made rests.
+
+- **Column** (Form tab): width and depth at its narrowest, how far it widens at
+  the foot and the top, and how far up the narrowest point is.
+- **Headband rest** (Top tab): start from *Arch*, *Saddle*, *Cradle*, *Dome*,
+  *Wings* or *Bar*, then change its curve along and across the band, lips,
+  widening at the ends, size, corners and edges.
+- *Fill underneath* slopes the underside in to the column at 45°, so the rest
+  itself prints without supports. Some styles have overhangs of their own.
+- The base takes feet as before. **Position** sets the height, and moves or tilts
+  the rest.
+- Weathering leaves the rest smooth unless you untick *Keep top and bottom faces
+  flat*.
+
+Each kind of stand keeps its own sizes while the app is open, so you can switch
+back and forth. On the command line, add `--headphones`, or start from
+[`examples/headphone-stand.toml`](examples/headphone-stand.toml).
+
 ## Desktop app
 
 ![Desktop app](docs/desktop-app.png)
@@ -161,7 +186,7 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
 - The blue box is the printer's build volume; it turns red if the shape is too big.
 - **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
   set under Finish) and writes the mesh plus a `.toml` with its settings.
-- **★ Presets** shows fifteen ready-made shapes as pictures; click one to use it,
+- **★ Presets** shows 21 ready-made shapes as pictures; click one to use it,
   then change anything you like. To keep your own, type a name there and press
   **Save**. Tick **Keep my plates** to take only the style, feet and arms from a
   preset and leave your plate sizes and positions alone. **Undo preset** goes
@@ -255,6 +280,9 @@ default.
   `torn_open` or `overgrown`; `amount`, `softness` and `wander` run from 0 to 1;
   `direction_deg` turns `melt_across`; `[combine.style]` takes the same settings
   as `style`. See [`examples/combined.toml`](examples/combined.toml).
+- **`headphones`**: makes a headphone stand, with `[headphones.column]` and
+  `[headphones.rest]` in place of the top plate. See
+  [`examples/headphone-stand.toml`](examples/headphone-stand.toml).
 - **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
   `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
 - **`sharp_edges`**: crisp hard edges when meshing (default true).

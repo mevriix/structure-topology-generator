@@ -9,6 +9,7 @@ use glam::{Vec2, Vec3};
 use crate::combine::Combined;
 use crate::cradle::Flank;
 use crate::ends::{Extend, Skin};
+use crate::headphones::{Flared, Saddle};
 use crate::lattice::{Sheet, Struts};
 use crate::limbs::{Curl, Limb};
 use crate::local::Wrap;
@@ -151,6 +152,10 @@ pub enum Node {
     Combined(Box<Combined>),
     /// A form carried on past its ends (see [`crate::ends`]).
     Extend(Box<Extend>),
+    /// A column that widens towards its ends (see [`crate::headphones`]).
+    Flared(Box<Flared>),
+    /// A rest for a headband (see [`crate::headphones`]).
+    Saddle(Box<Saddle>),
     /// A plate with openings (see [`crate::ends`]).
     Skin(Box<Skin>),
     /// A body filled with a curving sheet (see [`crate::limbs`]).
@@ -275,6 +280,8 @@ impl Node {
             Node::Grain(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Pose(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Extend(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Flared(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Saddle(n) => n.eval(p),
             Node::Combined(n) => n.eval(p),
             Node::Limb(n) => n.eval(p),
             Node::Skin(n) => n.eval(p),
@@ -345,6 +352,8 @@ impl Node {
             Node::Grain(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Pose(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Extend(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Flared(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Saddle(n) => n.range(p),
             Node::Combined(n) => n.range(p),
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
@@ -428,6 +437,8 @@ impl Node {
             Node::Pose(n) => n.bounds(),
             Node::Combined(n) => n.bounds(),
             Node::Extend(n) => n.bounds(),
+            Node::Flared(n) => n.bounds(),
+            Node::Saddle(n) => n.bounds(),
             Node::Limb(n) => n.bounds(),
             Node::Skin(n) => n.bounds(),
             Node::Curl(n) => n.bounds(),

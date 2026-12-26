@@ -13,6 +13,7 @@ pub mod ends;
 pub mod export;
 pub mod forms;
 pub mod generator;
+pub mod headphones;
 pub mod lattice;
 pub mod limbs;
 mod local;

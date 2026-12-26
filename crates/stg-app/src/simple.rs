@@ -450,12 +450,15 @@ pub fn reset(p: &mut Params, look: Option<&Params>) {
         p.weathering = look.weathering.clone();
         p.top.end = look.top.end.clone();
         p.bottom.end = look.bottom.end.clone();
+        // The look is a speaker stand's, so its parts may be too big.
+        p.fit_styles();
         return;
     }
     let d = Params::default();
-    p.style = defaults_of(&p.style);
+    let slim = p.headphones.is_some();
+    p.style = defaults_of(&p.style, slim);
     if let Some(c) = &mut p.combine {
-        c.style = defaults_of(&c.style);
+        c.style = defaults_of(&c.style, slim);
     }
     p.weathering = Weathering::default();
     p.top.end = d.top.end;

@@ -15,7 +15,7 @@ use crate::panel::primary_button;
 use crate::simple::{heading, same_kind};
 
 /// Name and settings of each ready-made preset.
-const BUILT_IN: [(&str, &str); 15] = [
+const BUILT_IN: [(&str, &str); 21] = [
     ("Sinew cradle", include_str!("../presets/sinew-cradle.toml")),
     ("Shard crown", include_str!("../presets/shard-crown.toml")),
     ("Melted wax", include_str!("../presets/melted-wax.toml")),
@@ -43,6 +43,24 @@ const BUILT_IN: [(&str, &str); 15] = [
         include_str!("../presets/stacked-slabs.toml"),
     ),
     ("Ruin", include_str!("../presets/ruin.toml")),
+    (
+        "Twin ribbons",
+        include_str!("../presets/headphones-ribbons.toml"),
+    ),
+    ("Trunk", include_str!("../presets/headphones-trunk.toml")),
+    (
+        "Hourglass",
+        include_str!("../presets/headphones-hourglass.toml"),
+    ),
+    (
+        "Lattice mast",
+        include_str!("../presets/headphones-lattice.toml"),
+    ),
+    (
+        "Block tower",
+        include_str!("../presets/headphones-tower.toml"),
+    ),
+    ("Draped", include_str!("../presets/headphones-draped.toml")),
 ];
 
 /// The ready-made ones offered as starting points in simple mode, each of a
@@ -308,9 +326,19 @@ impl Presets {
                 .on_hover_text(why);
         }
 
-        heading(ui, "Ready-made");
-        if let Some(Click::Pick(p)) = cards(ui, self.built_in.iter(), COLUMNS, on, fitted) {
-            action = Some(Action::Apply(p));
+        // Speaker stands come first in the list.
+        let split = self
+            .built_in
+            .partition_point(|p| p.params.headphones.is_none());
+        let (speaker, headphone) = self.built_in.split_at(split);
+        for (title, presets) in [
+            ("Ready-made speaker stands", speaker),
+            ("Ready-made headphone stands", headphone),
+        ] {
+            heading(ui, title);
+            if let Some(Click::Pick(p)) = cards(ui, presets.iter(), COLUMNS, on, fitted) {
+                action = Some(Action::Apply(p));
+            }
         }
         action
     }
@@ -501,6 +529,11 @@ fn fit(preset: &Params, current: &Params, keep_plates: bool) -> Params {
     if keep_plates {
         p.height = current.height;
         p.top_tilt_deg = current.top_tilt_deg;
+        // A headphone stand stays one.
+        p.headphones = current.headphones.clone();
+        if preset.headphones.is_none() {
+            p.fit_styles();
+        }
         for (plate, mine) in [(&mut p.top, &current.top), (&mut p.bottom, &current.bottom)] {
             let end = plate.end.clone();
             *plate = mine.clone();
@@ -705,6 +738,14 @@ mod tests {
         assert_eq!(p.top.thickness, 14.0);
         assert_eq!(p.top.offset, [12.0, 0.0]);
         assert_eq!((p.height, p.top_tilt_deg), (current.height, [5.0, 0.0]));
+
+        // A headphone stand stays one, in the style of the preset.
+        let mut stand = current.clone();
+        stand.make_headphone_stand();
+        let p = fit(preset, &stand, true);
+        assert_eq!(p.headphones, stand.headphones);
+        assert_eq!(p.style.defaults(), preset.style.defaults());
+        assert!(p.validate().is_ok());
 
         let p = fit(preset, &current, false);
         assert_eq!(p.top, preset.top);
