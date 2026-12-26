@@ -132,7 +132,10 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   (or R) rebuilds with the same seed.
 - **Surprise me** (or B) picks a random sculpted shape with random settings.
 - With **Live** ticked, every slider change regenerates straight away.
-- Settings are in six tabs: **Form** (style and shape), **Mix** (a second
+- **Simple** and **Advanced** switch between a few sliders and every setting. The
+  app opens in simple mode and remembers which you used last. See
+  [Simple mode](#simple-mode).
+- In advanced mode, settings are in six tabs: **Form** (style and shape), **Mix** (a second
   style), **Top** and **Bottom**
   (each plate's size, arms or feet), **Position**, and **Finish** (weathering
   and mesh quality). To go straight to one, type part of its name in **Find a
@@ -174,6 +177,31 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
 ![Flowing ends](docs/flowing-ends.png)
 
 ![Feet and arms for the newer shapes](docs/sculptures-new-ends.png)
+
+### Simple mode
+
+![Simple mode](docs/simple-mode.png)
+
+Pick a picture to start from, then shape it with sliders that each move several
+settings together:
+
+| Slider | Changes |
+|---|---|
+| *Airy ↔ Heavy* | thickness and openness |
+| *Calm ↔ Wild* | how far parts lean, twist and shift, and how uneven they are |
+| *Crisp ↔ Soft* | how much parts melt into each other |
+| *Plain ↔ Intricate* | how many parts there are, and their fine detail |
+| *New ↔ Ancient* | erosion, pits and cracks together |
+| *Flat base ↔ Feet*, *Flat top ↔ Arms* | how far each plate grows into the shape |
+
+![What the sliders do](docs/simple-sliders.png)
+
+Hover over a slider to see which settings it moves; that depends on the style.
+Both modes work on the same settings, so you can rough out a look in simple mode
+and fine-tune it in advanced mode, or the other way round. Moving a slider back
+to where it was brings back the exact settings from before, as long as nothing
+else but the seed was changed in between. Picking a picture keeps your sizes, and
+**Undo pick** goes back to what you had.
 
 ## Command line
 

@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{fs, thread};
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32};
 use stg_core::{Params, generate, picture};
 
 use crate::panel::primary_button;
+use crate::simple::{heading, same_kind};
 
 /// Name and settings of each ready-made preset.
 const BUILT_IN: [(&str, &str); 15] = [
@@ -44,6 +45,19 @@ const BUILT_IN: [(&str, &str); 15] = [
     ("Ruin", include_str!("../presets/ruin.toml")),
 ];
 
+/// The ready-made ones offered as starting points in simple mode, each of a
+/// different kind.
+const LOOKS: [&str; 8] = [
+    "Sinew cradle",
+    "Melted wax",
+    "Swept blades",
+    "Bone foam",
+    "Gyroid twist",
+    "Folded paper",
+    "Basalt cliff",
+    "Stacked slabs",
+];
+
 /// Pixels along each side of a card's picture; enough for a sharp card on a
 /// high-density screen.
 const PICTURE_SIZE: usize = 220;
@@ -52,6 +66,7 @@ const PICTURE_VOXEL: f32 = 2.0;
 /// Longest name, in characters. Keeps file names well within every limit.
 const MAX_NAME: usize = 60;
 const COLUMNS: usize = 3;
+const LOOK_COLUMNS: usize = 4;
 
 struct Preset {
     name: String,
@@ -129,10 +144,15 @@ impl Presets {
 
     /// Draws the missing pictures one after another on a separate thread.
     fn draw_pictures(&self, ctx: &egui::Context) {
-        let missing: Vec<Params> = self
+        // Those for simple mode first, as it's what the app opens with.
+        let (looks, rest): (Vec<_>, Vec<_>) = self
             .mine
             .iter()
             .chain(&self.built_in)
+            .partition(|p| p.path.is_none() && LOOKS.contains(&p.name.as_str()));
+        let missing: Vec<Params> = looks
+            .into_iter()
+            .chain(rest)
             .filter(|p| p.picture.is_none())
             .map(|p| p.params.clone())
             .collect();
@@ -194,15 +214,8 @@ impl Presets {
         Ok(name)
     }
 
-    /// The whole view. `keep_plates` leaves the user's own plates in place when
-    /// a preset is picked.
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        current: &Params,
-        keep_plates: &mut bool,
-        can_undo: bool,
-    ) -> Option<Action> {
+    /// Loads the user's own and starts on the pictures, the first time.
+    fn prepare(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut action = None;
         if !self.loaded {
             self.loaded = true;
@@ -212,9 +225,48 @@ impl Presets {
                     true,
                 ));
             }
-            self.draw_pictures(ui.ctx());
+            self.draw_pictures(ctx);
         }
-        self.collect_pictures(ui.ctx());
+        self.collect_pictures(ctx);
+        action
+    }
+
+    /// The starting points for simple mode. They leave the plates alone, and
+    /// the outline stays on the one in use while its sliders are moved.
+    pub fn looks_ui(&mut self, ui: &mut egui::Ui, current: &Params) -> Option<Action> {
+        let mut action = self.prepare(ui.ctx());
+        heading(ui, "Start from");
+        let fitted = |p: &Preset| fit(&p.params, current, true);
+        let on = |p: &Params| same_kind(p, current);
+        if let Some(Click::Pick(p)) = cards(ui, self.looks(), LOOK_COLUMNS, on, fitted) {
+            action = Some(Action::Apply(p));
+        }
+        action
+    }
+
+    fn looks(&self) -> impl Iterator<Item = &Preset> {
+        LOOKS
+            .iter()
+            .filter_map(|name| self.built_in.iter().find(|p| p.name == *name))
+    }
+
+    /// The starting point that `current` is a version of, if any.
+    pub fn look_of(&self, current: &Params) -> Option<&Params> {
+        self.looks()
+            .map(|p| &p.params)
+            .find(|p| same_kind(p, current))
+    }
+
+    /// The whole view. `keep_plates` leaves the user's own plates in place when
+    /// a preset is picked.
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        current: &Params,
+        keep_plates: &mut bool,
+        can_undo: bool,
+    ) -> Option<Action> {
+        let mut action = self.prepare(ui.ctx());
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -245,7 +297,8 @@ impl Presets {
             ui.weak("None yet. Name the current settings above to keep them here.");
         }
         let fitted = |p: &Preset| fit(&p.params, current, *keep_plates);
-        match cards(ui, &self.mine, current, fitted) {
+        let on = |p: &Params| p == current;
+        match cards(ui, self.mine.iter(), COLUMNS, on, fitted) {
             Some(Click::Pick(p)) => action = Some(Action::Apply(p)),
             Some(Click::Delete(path)) => self.deleting = Some(path),
             None => {}
@@ -256,7 +309,7 @@ impl Presets {
         }
 
         heading(ui, "Ready-made");
-        if let Some(Click::Pick(p)) = cards(ui, &self.built_in, current, fitted) {
+        if let Some(Click::Pick(p)) = cards(ui, self.built_in.iter(), COLUMNS, on, fitted) {
             action = Some(Action::Apply(p));
         }
         action
@@ -343,31 +396,25 @@ enum Click {
     Delete(PathBuf),
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(text).strong().size(14.0));
-    ui.add_space(2.0);
-}
-
-/// A grid of pictures with names. The one matching the current settings is
-/// outlined.
-fn cards(
+/// A grid of pictures with names. Those that are `on` are outlined.
+fn cards<'a>(
     ui: &mut egui::Ui,
-    presets: &[Preset],
-    current: &Params,
+    presets: impl Iterator<Item = &'a Preset>,
+    columns: usize,
+    on: impl Fn(&Params) -> bool,
     fitted: impl Fn(&Preset) -> Params,
 ) -> Option<Click> {
     let mut click = None;
     let gap = 6.0;
-    let side = ((ui.available_width() - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
+    let presets: Vec<_> = presets.collect();
+    let side = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-        for line in presets.chunks(COLUMNS) {
+        for line in presets.chunks(columns) {
             ui.horizontal_top(|ui| {
                 for preset in line {
                     let params = fitted(preset);
-                    let on = params == *current;
-                    if let Some(c) = card(ui, preset, side, on) {
+                    if let Some(c) = card(ui, preset, side, on(&params)) {
                         click = Some(match c {
                             CardClick::Pick => Click::Pick(params),
                             CardClick::Delete(path) => Click::Delete(path),
@@ -565,6 +612,16 @@ mod tests {
             assert!(s.fit.fits, "{} doesn't fit the printer", p.name);
             assert_eq!(s.pieces, 1, "{} is in pieces", p.name);
             assert!(s.steady >= 5.0, "{} may tip over: {}", p.name, s.steady);
+        }
+    }
+
+    #[test]
+    fn simple_mode_starts_from_different_kinds() {
+        let presets = Presets::new(None);
+        assert_eq!(presets.looks().count(), LOOKS.len(), "a name is wrong");
+        for look in presets.looks() {
+            // Or two pictures would be outlined at once.
+            assert_eq!(presets.look_of(&look.params), Some(&look.params));
         }
     }
 

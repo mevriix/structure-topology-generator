@@ -6,5 +6,6 @@ pub mod app;
 pub mod drawable;
 mod panel;
 mod presets;
+mod simple;
 pub mod viewport;
 pub mod worker;
