@@ -44,6 +44,9 @@ pub struct Params {
     /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
     /// look the same either way.
     pub sharp_edges: bool,
+    /// Trim points and edges that taper to less than this width, mm, as they'd
+    /// print badly. 0 keeps every point. Thin parts that join others stay.
+    pub min_tip: f32,
     /// Voxel size for meshing, mm. 1.0 is a good preview; 0.5 for final prints.
     pub resolution: f32,
     pub printer: Printer,
@@ -82,6 +85,7 @@ impl Default for Params {
             combine: None,
             weathering: Weathering::default(),
             sharp_edges: true,
+            min_tip: 1.5,
             resolution: 1.0,
             printer: Printer::default(),
         }
@@ -203,6 +207,9 @@ impl Params {
         }
         if !(0.1..=20.0).contains(&self.resolution) {
             return Err("resolution must be between 0.1 and 20 mm".into());
+        }
+        if !(0.0..=5.0).contains(&self.min_tip) {
+            return Err("thinnest tip must be between 0 and 5 mm".into());
         }
         pose::validate(self)?;
         ends::validate(self)?;
@@ -386,6 +393,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         MeshSettings {
             voxel: params.resolution,
             sharp: params.sharp_edges,
+            min_tip: params.min_tip,
             ..Default::default()
         },
     );
@@ -521,6 +529,24 @@ mod tests {
         let worn = generate(&p).unwrap().stats;
         assert!(worn.volume_cm3 < clean, "{} vs {clean}", worn.volume_cm3);
         assert!(worn.volume_cm3 > clean * 0.7);
+    }
+
+    #[test]
+    fn thin_tips_are_only_trimmed() {
+        // Foam has many wafer-thin rims round its holes.
+        let made = |min_tip| {
+            let p = Params {
+                style: Style::Sculpture(Sculpture::new(Shape::Foam)),
+                resolution: 1.0,
+                min_tip,
+                ..Default::default()
+            };
+            generate(&p).unwrap().stats
+        };
+        let (sharp, blunt) = (made(0.0), made(1.5));
+        assert!(blunt.volume_cm3 < sharp.volume_cm3);
+        assert!(blunt.volume_cm3 > sharp.volume_cm3 * 0.99);
+        assert_eq!(blunt.pieces, 1);
     }
 
     #[test]
