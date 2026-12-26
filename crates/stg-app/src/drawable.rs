@@ -2,6 +2,7 @@
 //! curves, but a crisp break wherever two faces meet at a hard edge.
 
 use glam::Vec3;
+use rayon::prelude::*;
 use stg_core::Mesh;
 
 /// Faces that meet at more than this angle are shaded separately (cos 40°).
@@ -35,7 +36,7 @@ impl Drawable {
         // Length = 2 × area, so that sums are weighted by area.
         let faces: Vec<Vec3> = mesh
             .triangles
-            .iter()
+            .par_iter()
             .map(|t| {
                 let [a, b, c] = t.map(|i| mesh.vertices[i as usize]);
                 (b - a).cross(c - a)
@@ -58,49 +59,82 @@ impl Drawable {
             *slot += 1;
         }
 
-        let mut vertices = Vec::with_capacity(mesh.vertices.len() * 5 / 4);
-        let mut triangles = mesh.triangles.clone();
-        for (v, &pos) in mesh.vertices.iter().enumerate() {
-            let around = &corners[starts[v] as usize..starts[v + 1] as usize];
-            let face = |corner: u32| faces[corner as usize / 3];
-            let first = vertices.len();
-            let average = around.iter().map(|&c| face(c)).sum::<Vec3>();
-            let smooth = average.normalize_or(Vec3::Z);
-            // Half the angle either side of the average can't add up to a crease.
-            let half = ((1.0 + CREASE) * 0.5).sqrt();
-            let flat = around
-                .iter()
-                .all(|&c| face(c).dot(smooth) >= half * face(c).length());
-            for &c in around {
-                let normal = if flat {
-                    smooth
-                } else {
-                    let own = face(c);
-                    around
-                        .iter()
-                        .map(|&o| face(o))
-                        .filter(|f| f.dot(own) >= CREASE * f.length() * own.length())
-                        .sum::<Vec3>()
-                        .normalize_or(smooth)
-                };
-                let same = vertices[first..]
-                    .iter()
-                    .position(|w: &MeshVertex| Vec3::from(w.normal).dot(normal) > 0.9999);
-                let index = same.map_or(vertices.len(), |i| first + i);
-                if same.is_none() {
-                    vertices.push(MeshVertex {
-                        pos: pos.to_array(),
-                        normal: normal.to_array(),
-                    });
+        // Each part of the vertices becomes some of the new ones, and tells which
+        // of those every corner there gets.
+        const PART: usize = 4096;
+        let parts: Vec<(Vec<MeshVertex>, Vec<u32>)> = mesh
+            .vertices
+            .par_chunks(PART)
+            .enumerate()
+            .map(|(k, part)| {
+                let mut out = Vec::with_capacity(part.len() * 5 / 4);
+                let mut which = Vec::with_capacity(part.len() * 6);
+                for (v, &pos) in (k * PART..).zip(part) {
+                    let around = &corners[starts[v] as usize..starts[v + 1] as usize];
+                    split(pos, around, &faces, &mut out, &mut which);
                 }
-                triangles[c as usize / 3][c as usize % 3] = index as u32;
+                (out, which)
+            })
+            .collect();
+        let mut vertices = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum());
+        let mut triangles = mesh.triangles.clone();
+        let mut corners = corners.iter();
+        for (part, which) in &parts {
+            let first = vertices.len() as u32;
+            for (index, &c) in which.iter().zip(&mut corners) {
+                triangles[c as usize / 3][c as usize % 3] = first + index;
             }
+            vertices.extend_from_slice(part);
         }
         Self {
             vertices,
             triangles,
             ball,
         }
+    }
+}
+
+/// Add a vertex to `out` for each side of the creases that run through one, and
+/// to `which` the one that each corner around it gets.
+fn split(
+    pos: Vec3,
+    around: &[u32],
+    faces: &[Vec3],
+    out: &mut Vec<MeshVertex>,
+    which: &mut Vec<u32>,
+) {
+    let face = |corner: u32| faces[corner as usize / 3];
+    let first = out.len();
+    let average = around.iter().map(|&c| face(c)).sum::<Vec3>();
+    let smooth = average.normalize_or(Vec3::Z);
+    // Half the angle either side of the average can't add up to a crease.
+    let half = ((1.0 + CREASE) * 0.5).sqrt();
+    let flat = around
+        .iter()
+        .all(|&c| face(c).dot(smooth) >= half * face(c).length());
+    for &c in around {
+        let normal = if flat {
+            smooth
+        } else {
+            let own = face(c);
+            around
+                .iter()
+                .map(|&o| face(o))
+                .filter(|f| f.dot(own) >= CREASE * f.length() * own.length())
+                .sum::<Vec3>()
+                .normalize_or(smooth)
+        };
+        let same = out[first..]
+            .iter()
+            .position(|w| Vec3::from(w.normal).dot(normal) > 0.9999);
+        let index = same.map_or(out.len(), |i| first + i);
+        if same.is_none() {
+            out.push(MeshVertex {
+                pos: pos.to_array(),
+                normal: normal.to_array(),
+            });
+        }
+        which.push(index as u32);
     }
 }
 

@@ -15,6 +15,8 @@ use std::collections::HashSet;
 use glam::Vec3;
 use rayon::prelude::*;
 
+use crate::noise::floor;
+
 /// How far past the ball's centre material may reach, in ball radii. The edge
 /// of a box is at √2.
 const REACH: f32 = 1.5;
@@ -301,7 +303,7 @@ fn between(grid: &impl Samples, p: Vec3) -> f32 {
 }
 
 fn below(p: Vec3, origin: Vec3, voxel: f32) -> Point {
-    ((p - origin) / voxel).floor().as_ivec3().to_array()
+    floor((p - origin) / voxel).0
 }
 
 /// Whether the points are all together, give or take small gaps. If not,
@@ -408,7 +410,7 @@ impl Buckets {
 }
 
 fn cell(p: Vec3, size: f32) -> Point {
-    (p / size).floor().as_ivec3().to_array()
+    floor(p / size).0
 }
 
 fn bucket([x, y, z]: Point, n: usize) -> usize {

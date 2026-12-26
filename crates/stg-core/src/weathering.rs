@@ -134,11 +134,13 @@ impl WeatherField {
                 w.pitting * mask,
                 w.pit_density.clamp(0.0, 1.0),
                 self.pit_seed,
+                -out,
             );
             out = out.max(-pit);
         }
 
-        if w.cracks > 0.0 {
+        // As deep as a crack can go; often something else has gone deeper.
+        if w.cracks > 0.0 && d + w.cracks * mask > out {
             let s = w.crack_scale.max(2.0);
             let n = self.crack_noise.fbm(p / s, 2);
             // |n| near zero traces thin sheets through space; ~1.5/s is the

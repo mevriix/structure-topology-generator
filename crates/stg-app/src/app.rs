@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use stg_core::Params;
 use stg_core::generator::{Combine, Sculpture, Stats, Style};
 
+use crate::drawable::Drawable;
 use crate::panel::{self, Mode, Tab};
 use crate::presets::{self, Presets};
 use crate::simple::{self, Simple};
@@ -54,6 +55,15 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    fn preview_params(&self) -> Params {
+        Params {
+            resolution: self.preview_resolution,
+            ..self.params.clone()
+        }
+    }
+}
+
 pub struct App {
     s: Settings,
     /// What's typed in the "find a setting" box.
@@ -71,10 +81,13 @@ pub struct App {
     shown: Option<Params>,
     stats: Option<Stats>,
     took: Duration,
-    /// A parameter changed while a preview was running.
+    /// A parameter changed while a preview had nothing to show yet.
     pending: bool,
     /// Fit the next finished shape in the view.
     frame_next: bool,
+    /// Why there's no preview of the current settings.
+    problem: Option<String>,
+    /// What else there is to say, and whether that's an error.
     message: Option<(String, bool)>,
 }
 
@@ -84,20 +97,32 @@ impl App {
             .wgpu_render_state
             .as_ref()
             .expect("the app needs the wgpu renderer");
-        let s: Settings = cc
+        let mut s: Settings = cc
             .storage
             .and_then(|st| eframe::get_value(st, STORAGE_KEY))
             .unwrap_or_default();
+        let mut message = None;
+        match initial {
+            Some(Ok(p)) => s.params = p,
+            Some(Err(e)) => message = Some((format!("Couldn't open settings: {e}"), true)),
+            None => {}
+        }
+        // Start on the shape first: getting the graphics card ready takes a while.
+        let mut worker = Worker::new();
+        let problem = s.params.validate().err();
+        if problem.is_none() {
+            worker.preview(s.preview_params(), &cc.egui_ctx);
+        }
         let mut renderer = Renderer::new(&rs.device);
         let p = &s.params.printer;
         renderer.set_build_volume(&rs.device, Vec3::from(p.build_volume), true);
-        let mut app = Self {
+        Self {
             s,
             search: String::new(),
             presets: Presets::new(eframe::storage_dir(APP_NAME).map(|d| d.join("presets"))),
             simple: Simple::default(),
             before_presets: Vec::new(),
-            worker: Worker::new(),
+            worker,
             renderer,
             camera: Camera::default(),
             texture: None,
@@ -107,35 +132,23 @@ impl App {
             took: Duration::ZERO,
             pending: false,
             frame_next: true,
-            message: None,
-        };
-        match initial {
-            Some(Ok(p)) => app.s.params = p,
-            Some(Err(e)) => app.message = Some((format!("Couldn't open settings: {e}"), true)),
-            None => {}
-        }
-        app.start_preview(&cc.egui_ctx);
-        app
-    }
-
-    fn preview_params(&self) -> Params {
-        Params {
-            resolution: self.s.preview_resolution,
-            ..self.s.params.clone()
+            problem,
+            message,
         }
     }
 
     fn start_preview(&mut self, ctx: &egui::Context) {
-        if self.worker.previews_running > 0 {
+        if self.worker.must_wait() {
             self.pending = true;
             return;
         }
         self.pending = false;
-        if let Err(e) = self.s.params.validate() {
-            self.message = Some((e, true));
-            return;
+        self.problem = self.s.params.validate().err();
+        if self.problem.is_none() {
+            self.worker.preview(self.s.preview_params(), ctx);
+        } else {
+            self.worker.stop_preview();
         }
-        self.worker.preview(self.preview_params(), ctx);
     }
 
     fn new_shape(&mut self, ctx: &egui::Context) {
@@ -177,49 +190,74 @@ impl App {
     fn handle_results(&mut self, ctx: &egui::Context, device: &wgpu::Device) {
         for o in self.worker.poll() {
             match o {
+                // The figures wait for the full detail, as thin parts can come
+                // apart in a draft.
+                Outcome::Draft {
+                    params,
+                    mesh,
+                    stats,
+                } => self.show(params, &mesh, &stats, device),
                 Outcome::Preview {
-                    job,
                     params,
                     result,
                     took,
                 } => match result {
-                    Ok((mesh, stats)) if job == self.worker.latest => {
-                        self.renderer.set_mesh(device, &mesh);
-                        let fit = stats.fit;
-                        self.renderer
-                            .set_build_volume(device, fit.build_volume, fit.fits);
-                        if self.frame_next {
-                            self.camera.frame(&stats.bounds);
-                            self.frame_next = false;
-                        }
+                    Ok((mesh, stats)) => {
+                        self.show(params, &mesh, &stats, device);
                         self.stats = Some(stats);
-                        self.shown = Some(params);
                         self.took = took;
-                        self.redraw = true;
-                        self.message = None;
+                        self.problem = None;
+                        // Errors stay until there's something newer to say.
+                        if !self.worker.exporting() {
+                            self.message.take_if(|(_, error)| !*error);
+                        }
                     }
-                    Ok(_) => {} // superseded by a newer job
-                    Err(e) => self.message = Some((e, true)),
+                    Err(e) => self.problem = Some(e),
                 },
-                Outcome::Exported { path, result, took } => {
+                Outcome::Exported {
+                    path,
+                    resolution,
+                    result,
+                    took,
+                } => {
                     self.message = Some(match result {
-                        Ok(s) => (
-                            format!(
+                        Ok(s) => {
+                            let mut text = format!(
                                 "Saved {} ({} triangles, {:.1}s)",
                                 path.file_name().unwrap_or_default().to_string_lossy(),
                                 s.triangles,
                                 took.as_secs_f32()
-                            ),
-                            false,
-                        ),
+                            );
+                            if s.voxel > resolution * 1.01 {
+                                text += &format!(
+                                    ". Its detail is {:.2} mm, not {resolution:.2}: that's the \
+                                     finest for a shape this big.",
+                                    s.voxel
+                                );
+                            }
+                            (text, false)
+                        }
                         Err(e) => (format!("Export failed: {e}"), true),
                     });
                 }
             }
         }
-        if self.pending && self.worker.previews_running == 0 {
+        if self.pending && !self.worker.must_wait() {
             self.start_preview(ctx);
         }
+    }
+
+    fn show(&mut self, params: Params, mesh: &Drawable, stats: &Stats, device: &wgpu::Device) {
+        self.renderer.set_mesh(device, mesh);
+        let fit = stats.fit;
+        self.renderer
+            .set_build_volume(device, fit.build_volume, fit.fits);
+        if self.frame_next {
+            self.camera.frame(&stats.bounds);
+            self.frame_next = false;
+        }
+        self.shown = Some(params);
+        self.redraw = true;
     }
 
     fn export(&mut self, ctx: &egui::Context) {
@@ -576,13 +614,20 @@ impl App {
                 );
             }
         });
+        let red = Color32::from_rgb(200, 40, 40);
+        if let Some(problem) = &self.problem {
+            ui.colored_label(red, problem);
+        }
+        let mut dismissed = false;
         if let Some((m, err)) = &self.message {
-            let c = if *err {
-                Color32::from_rgb(200, 40, 40)
-            } else {
-                ui.visuals().text_color()
-            };
-            ui.colored_label(c, m);
+            ui.horizontal_wrapped(|ui| {
+                let c = if *err { red } else { ui.visuals().text_color() };
+                ui.colored_label(c, m);
+                dismissed = *err && ui.small_button("✖").on_hover_text("Dismiss").clicked();
+            });
+        }
+        if dismissed {
+            self.message = None;
         }
     }
 

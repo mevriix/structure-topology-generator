@@ -2,9 +2,50 @@
 //! cellular (Worley-style) points. Self-contained so results never change
 //! with a dependency upgrade.
 
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::rng::Rng;
+
+/// Directions the noise can slope in: to the middle of each edge of a cube,
+/// four of them twice.
+const SLOPES: [Vec4; 16] = {
+    const fn to(x: f32, y: f32, z: f32) -> Vec4 {
+        Vec4::new(x, y, z, 0.0)
+    }
+    [
+        to(1.0, 1.0, 0.0),
+        to(-1.0, 1.0, 0.0),
+        to(1.0, -1.0, 0.0),
+        to(-1.0, -1.0, 0.0),
+        to(1.0, 0.0, 1.0),
+        to(-1.0, 0.0, 1.0),
+        to(1.0, 0.0, -1.0),
+        to(-1.0, 0.0, -1.0),
+        to(0.0, 1.0, 1.0),
+        to(0.0, -1.0, 1.0),
+        to(0.0, 1.0, -1.0),
+        to(0.0, -1.0, -1.0),
+        to(1.0, 1.0, 0.0),
+        to(0.0, -1.0, 1.0),
+        to(-1.0, 1.0, 0.0),
+        to(0.0, -1.0, -1.0),
+    ]
+};
+
+/// Rounds down, both as whole numbers and not. Much quicker than the library's
+/// for the processors we build for, and the same for anything within reach.
+#[inline]
+pub(crate) fn floor(p: Vec3) -> ([i32; 3], Vec3) {
+    let down = |x: f32| {
+        let i = x as i32;
+        i - (i as f32 > x) as i32
+    };
+    let cell = [down(p.x), down(p.y), down(p.z)];
+    (
+        cell,
+        Vec3::new(cell[0] as f32, cell[1] as f32, cell[2] as f32),
+    )
+}
 
 /// Improved Perlin noise with a seeded permutation table.
 #[derive(Clone)]
@@ -35,12 +76,9 @@ impl Perlin {
 
     /// Noise in roughly [-1, 1], zero at integer lattice points.
     pub fn noise(&self, p: Vec3) -> f32 {
-        let f = p.floor();
-        let (xi, yi, zi) = (
-            (f.x as i32 & 255) as usize,
-            (f.y as i32 & 255) as usize,
-            (f.z as i32 & 255) as usize,
-        );
+        let (cell, f) = floor(p);
+        let wrap = |c: i32| (c & 255) as usize;
+        let (xi, yi, zi) = (wrap(cell[0]), wrap(cell[1]), wrap(cell[2]));
         let r = p - f;
         let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
         let (u, v, w) = (fade(r.x), fade(r.y), fade(r.z));
@@ -49,41 +87,20 @@ impl Perlin {
         let (aa, ab) = (pm[a] as usize + zi, pm[a + 1] as usize + zi);
         let b = pm[xi + 1] as usize + yi;
         let (ba, bb) = (pm[b] as usize + zi, pm[b + 1] as usize + zi);
-        let g = |h: u8, x: f32, y: f32, z: f32| {
-            let h = h & 15;
-            let u = if h < 8 { x } else { y };
-            let v = if h < 4 {
-                y
-            } else if h == 12 || h == 14 {
-                x
-            } else {
-                z
-            };
-            (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+        // Four corners at a time: those with the same X, in order of Y, then Z.
+        let slope = |i: usize| SLOPES[(pm[i] & 15) as usize];
+        let slopes = |x: f32, [a, b, c, d]: [usize; 4]| {
+            let [a, b, c, d] = [slope(a), slope(b), slope(c), slope(d)];
+            let by_axis = Mat4::from_cols(a, b, c, d).transpose();
+            let y = Vec4::new(r.y, r.y - 1.0, r.y, r.y - 1.0);
+            let z = Vec4::new(r.z, r.z, r.z - 1.0, r.z - 1.0);
+            by_axis.x_axis * x + by_axis.y_axis * y + by_axis.z_axis * z
         };
+        let low = slopes(r.x, [aa, ab, aa + 1, ab + 1]);
+        let high = slopes(r.x - 1.0, [ba, bb, ba + 1, bb + 1]);
+        let [n00, n10, n01, n11] = (low + u * (high - low)).to_array();
         let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
-        let (x, y, z) = (r.x, r.y, r.z);
-        lerp(
-            w,
-            lerp(
-                v,
-                lerp(u, g(pm[aa], x, y, z), g(pm[ba], x - 1.0, y, z)),
-                lerp(u, g(pm[ab], x, y - 1.0, z), g(pm[bb], x - 1.0, y - 1.0, z)),
-            ),
-            lerp(
-                v,
-                lerp(
-                    u,
-                    g(pm[aa + 1], x, y, z - 1.0),
-                    g(pm[ba + 1], x - 1.0, y, z - 1.0),
-                ),
-                lerp(
-                    u,
-                    g(pm[ab + 1], x, y - 1.0, z - 1.0),
-                    g(pm[bb + 1], x - 1.0, y - 1.0, z - 1.0),
-                ),
-            ),
-        )
+        lerp(w, lerp(v, n00, n10), lerp(v, n01, n11))
     }
 
     /// Fractal sum of `octaves` layers, normalised to roughly [-1, 1].
@@ -112,19 +129,35 @@ fn hash3(x: i32, y: i32, z: i32, seed: u64) -> u64 {
 
 /// Signed distance to a field of random spheres: each cube cell of side
 /// `cell` holds a sphere with probability `density`, of radius up to `radius`
-/// (which should be under half the cell size).
-pub fn sphere_field(p: Vec3, cell: f32, radius: f32, density: f32, seed: u64) -> f32 {
-    let q = p / cell;
-    let base = q.floor();
-    let mut best = f32::INFINITY;
-    for dz in -1..=1 {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let c = base + Vec3::new(dx as f32, dy as f32, dz as f32);
-                let mut r = Rng::new(hash3(c.x as i32, c.y as i32, c.z as i32, seed));
+/// (which should be under half the cell size). Only spheres closer than `limit`
+/// count; without any, that is what it gives.
+pub fn sphere_field(p: Vec3, cell: f32, radius: f32, density: f32, seed: u64, limit: f32) -> f32 {
+    let (base, floor) = floor(p / cell);
+    let mut best = limit;
+    // How far away the cells before, at and after this one are, squared.
+    let near = p - floor * cell;
+    let gaps = near.to_array().map(|x| {
+        let gap = |d: f32| d.max(0.0) * d.max(0.0);
+        [gap(x), 0.0, gap(cell - x)]
+    });
+    for dz in 0..3 {
+        for dy in 0..3 {
+            for dx in 0..3 {
+                // Centres stay in their cells, so most are plainly too far.
+                let reach = best + radius + 1e-3;
+                if reach < 0.0 || gaps[0][dx] + gaps[1][dy] + gaps[2][dz] > reach * reach {
+                    continue;
+                }
+                let [x, y, z] = [
+                    base[0] + dx as i32 - 1,
+                    base[1] + dy as i32 - 1,
+                    base[2] + dz as i32 - 1,
+                ];
+                let mut r = Rng::new(hash3(x, y, z, seed));
                 if r.f32() >= density {
                     continue;
                 }
+                let c = Vec3::new(x as f32, y as f32, z as f32);
                 let centre = (c + Vec3::new(r.f32(), r.f32(), r.f32())) * cell;
                 let rad = radius * r.range(0.5, 1.0);
                 best = best.min((p - centre).length() - rad);
@@ -166,11 +199,28 @@ mod tests {
     #[test]
     fn sphere_field_finds_spheres() {
         let inside = (0..2000)
-            .filter(|&i| sphere_field(Vec3::new(i as f32 * 0.7, 0.0, 0.0), 8.0, 3.0, 1.0, 9) < 0.0)
+            .filter(|&i| {
+                sphere_field(
+                    Vec3::new(i as f32 * 0.7, 0.0, 0.0),
+                    8.0,
+                    3.0,
+                    1.0,
+                    9,
+                    f32::INFINITY,
+                ) < 0.0
+            })
             .count();
         assert!(inside > 50);
-        let none =
-            (0..500).all(|i| sphere_field(Vec3::new(i as f32, 0.0, 0.0), 8.0, 3.0, 0.0, 9) > 0.0);
+        let none = (0..500).all(|i| {
+            sphere_field(
+                Vec3::new(i as f32, 0.0, 0.0),
+                8.0,
+                3.0,
+                0.0,
+                9,
+                f32::INFINITY,
+            ) > 0.0
+        });
         assert!(none);
     }
 }
