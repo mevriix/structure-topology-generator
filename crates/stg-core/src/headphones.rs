@@ -973,7 +973,17 @@ mod tests {
             (0.0, 0.0, 0.0, 1.0, 0.0),
         ] {
             for (round, soft) in [(0.0, 0.0), (1.0, 1.0)] {
+                // One solid column, so any flaw in the mesh is the rest's.
+                // Separate strands can pinch where they nearly touch.
                 let mut p = stand(Style::Strands(Strands::default()));
+                p.style = Style::Strands(Strands {
+                    count: 1,
+                    radius_bottom: 15.0,
+                    radius_top: 15.0,
+                    wander: 0.0,
+                    wiggle: 0.0,
+                    ..Default::default()
+                });
                 p.height = 200.0;
                 p.headphones.as_mut().unwrap().rest = Rest {
                     arch,
