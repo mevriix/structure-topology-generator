@@ -691,6 +691,59 @@ mod tests {
     }
 
     #[test]
+    fn weathering_leaves_joints_solid() {
+        // A post sunk deep into a block: where its sides run through the block
+        // there's no surface to wear away.
+        let cuboid = |half: Vec3| Node::Cuboid {
+            center: Vec3::ZERO,
+            half,
+            rotation: 0.0,
+            chamfer: 0.0,
+        };
+        let block = cuboid(Vec3::splat(40.0));
+        let weathering = Weathering {
+            erosion: 3.5,
+            pitting: 2.0,
+            pit_density: 1.0,
+            cracks: 3.5,
+            protect_faces: false,
+            ..Default::default()
+        };
+        let reach = weathering.max_depth() + 0.6;
+        let parts = vec![cuboid(Vec3::new(10.0, 10.0, 60.0)), block.clone()];
+        for base in [
+            Node::union(parts.clone()),
+            Node::smooth_union(parts.clone(), 3.0),
+        ] {
+            let worn = Node::Weather {
+                base: Box::new(base),
+                field: Box::new(weathering.field(1, (-60.0, 60.0))),
+            };
+            for i in 0..40 * 40 * 40 {
+                let at = Vec3::new((i % 40) as f32, (i / 40 % 40) as f32, (i / 1600) as f32);
+                let at = at * 2.0 - 39.0;
+                if block.eval(at) < -reach {
+                    assert!(worn.eval(at) < 0.0, "hollow at {at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deep_cracks_in_overlapping_blocks_generate() {
+        // Used to panic in the mesher while depth in a union depended on the
+        // order of its parts.
+        let mut p = quick();
+        p.style = Style::Sculpture(Sculpture::new(Shape::Fracture));
+        p.weathering.erosion = 3.5;
+        p.weathering.cracks = 3.5;
+        p.resolution = 1.5;
+        for seed in 2..=4 {
+            assert!(generate(&Params { seed, ..p.clone() }).is_ok());
+        }
+    }
+
+    #[test]
     fn thin_tips_are_only_trimmed() {
         // Foam has many wafer-thin rims round its holes.
         let made = |min_tip| {

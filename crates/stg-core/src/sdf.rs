@@ -64,6 +64,15 @@ impl Aabb {
         let d = (self.min - p).max(p - self.max).max(Vec3::ZERO);
         d.length()
     }
+
+    /// Whether something in the box can change a union at `p`, given how near
+    /// (`limit`) it would have to come. Around `p` itself it always can: it may
+    /// be deeper there than anything so far, and weathering goes by the depth.
+    /// Without that it would eat into solid joints from the inside.
+    pub(crate) fn matters(&self, p: Vec3, limit: f32) -> bool {
+        let far = self.distance(p);
+        far < limit || far <= 0.0
+    }
 }
 
 /// Quadratic polynomial smooth minimum. `k` is the blend radius in mm.
@@ -298,7 +307,7 @@ impl Node {
             Node::Union { children, bounds } => {
                 let mut d = f32::INFINITY;
                 for (c, b) in children.iter().zip(bounds) {
-                    if b.distance(p) < d {
+                    if b.matters(p, d) {
                         d = d.min(c.eval(p));
                     }
                 }
@@ -312,7 +321,7 @@ impl Node {
                 let mut d = f32::INFINITY;
                 for (c, b) in children.iter().zip(bounds) {
                     // A child further than d + k can't change the blend.
-                    if b.distance(p) < d + k {
+                    if b.matters(p, d + k) {
                         d = smin(d, c.eval(p), *k);
                     }
                 }
@@ -366,7 +375,7 @@ impl Node {
             Node::Union { children, bounds } => {
                 let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
                 for (c, b) in children.iter().zip(bounds) {
-                    if b.distance(p) < hi {
+                    if b.matters(p, hi) {
                         let r = c.bound_range(p);
                         (lo, hi) = (lo.min(r.0), hi.min(r.1));
                     }
@@ -380,7 +389,7 @@ impl Node {
             } => {
                 let (mut lo, mut hi) = (f32::INFINITY, f32::INFINITY);
                 for (c, b) in children.iter().zip(bounds) {
-                    if b.distance(p) < hi + k {
+                    if b.matters(p, hi + k) {
                         let r = c.bound_range(p);
                         (lo, hi) = (smin(lo, r.0, *k), smin(hi, r.1, *k));
                     }
@@ -595,6 +604,26 @@ mod tests {
                 .iter()
                 .fold(f32::INFINITY, |d, c| smin(d, c.eval(p), 2.0));
             assert!(close(u.eval(p), brute), "at {p}");
+        }
+    }
+
+    #[test]
+    fn unions_are_as_deep_as_their_deepest_part() {
+        let ball = |x: f32, radius: f32| Node::Sphere {
+            center: Vec3::X * x,
+            radius,
+        };
+        // Just inside the small ball, but at the heart of the big one.
+        let parts = [ball(4.0, 5.0), ball(0.0, 20.0)];
+        for order in [[0, 1], [1, 0]] {
+            let parts = order.map(|i| parts[i].clone()).to_vec();
+            for u in [
+                Node::union(parts.clone()),
+                Node::smooth_union(parts.clone(), 2.0),
+            ] {
+                assert!(close(u.eval(Vec3::ZERO), -20.0), "{order:?}");
+                assert!(close(u.bound_range(Vec3::ZERO).1, -20.0), "{order:?}");
+            }
         }
     }
 
