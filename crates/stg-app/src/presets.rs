@@ -4,6 +4,7 @@
 //! also work with "Load settings" and the command line. The file name is the
 //! preset's name.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{fs, thread};
@@ -62,6 +63,10 @@ const BUILT_IN: [(&str, &str); 21] = [
     ),
     ("Draped", include_str!("../presets/headphones-draped.toml")),
 ];
+
+/// Pictures of the ready-made ones, below each other in the same order, as
+/// drawing them takes seconds. The `preset_pictures` example makes this file.
+const PICTURES: &[u8] = include_bytes!("../presets/pictures.png");
 
 /// The ready-made ones offered as starting points in simple mode, each of a
 /// different kind: first for speaker stands, then for headphone stands.
@@ -166,32 +171,44 @@ impl Presets {
         Ok(())
     }
 
-    /// Draws the missing pictures one after another on a separate thread.
+    /// Gets the missing pictures on a separate thread: the ready-made ones from
+    /// the app itself, then the user's own by drawing them one after another.
     fn draw_pictures(&self, ctx: &egui::Context) {
-        // Those for simple mode first, as it's what the app opens with.
-        let (looks, rest): (Vec<_>, Vec<_>) = self
-            .mine
-            .iter()
-            .chain(&self.built_in)
-            .partition(|p| p.path.is_none() && LOOKS.contains(&p.name.as_str()));
-        let missing: Vec<Params> = looks
-            .into_iter()
-            .chain(rest)
-            .filter(|p| p.picture.is_none())
-            .map(|p| p.params.clone())
-            .collect();
+        let missing = |presets: &[Preset]| -> Vec<Params> {
+            let missing = presets.iter().filter(|p| p.picture.is_none());
+            missing.map(|p| p.params.clone()).collect()
+        };
+        let mine = missing(&self.mine);
+        let load = self.built_in.iter().any(|p| p.picture.is_none());
+        let built_in: Vec<Params> = self.built_in.iter().map(|p| p.params.clone()).collect();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         thread::spawn(move || {
-            for params in missing {
-                let coarse = Params {
-                    resolution: PICTURE_VOXEL,
-                    ..params.clone()
-                };
+            if load {
+                for (params, rgb) in built_in.into_iter().zip(pictures()) {
+                    let image = egui::ColorImage::from_rgb([PICTURE_SIZE; 2], &rgb);
+                    if tx.send((params, image)).is_err() {
+                        return; // the app is closing
+                    }
+                }
+                ctx.request_repaint();
+            }
+            if mine.is_empty() {
+                return;
+            }
+            // Leaves most of the processor to the shape that's being made.
+            let cores = thread::available_parallelism().map_or(1, |n| n.get());
+            let few = rayon::ThreadPoolBuilder::new()
+                .num_threads((cores / 4).max(1))
+                .build();
+            let Ok(few) = few else {
+                return;
+            };
+            for params in mine {
                 // Without a picture, the card still has its name.
-                let Ok(g) = generate(&coarse) else {
+                let drawn = catch_unwind(AssertUnwindSafe(|| few.install(|| draw(&params))));
+                let Ok(Ok(rgb)) = drawn else {
                     continue;
                 };
-                let rgb = picture::render(&g.mesh, PICTURE_SIZE, true);
                 let image = egui::ColorImage::from_rgb([PICTURE_SIZE; 2], &rgb);
                 if tx.send((params, image)).is_err() {
                     return; // the app is closing
@@ -558,6 +575,40 @@ fn fit(preset: &Params, current: &Params, keep_plates: bool) -> Params {
     p
 }
 
+/// Draws the picture for a card, as rows of RGB bytes.
+fn draw(params: &Params) -> Result<Vec<u8>, String> {
+    let coarse = Params {
+        resolution: PICTURE_VOXEL,
+        ..params.clone()
+    };
+    let g = generate(&coarse)?;
+    Ok(picture::render(&g.mesh, PICTURE_SIZE, true))
+}
+
+/// The picture of each ready-made preset that comes with the app.
+fn pictures() -> Vec<Vec<u8>> {
+    let sheet = eframe::icon_data::from_png_bytes(PICTURES).expect("the pictures are a valid PNG");
+    let rgb = |rgba: &[u8]| {
+        let (pixels, _) = rgba.as_chunks::<4>();
+        pixels
+            .iter()
+            .flat_map(|[r, g, b, _]| [*r, *g, *b])
+            .collect()
+    };
+    sheet
+        .rgba
+        .chunks_exact(PICTURE_SIZE * PICTURE_SIZE * 4)
+        .map(rgb)
+        .collect()
+}
+
+/// Draws the pictures of the ready-made presets again: their width in pixels,
+/// and rows of RGB bytes.
+pub fn draw_built_in() -> Result<(usize, Vec<u8>), String> {
+    let drawn: Result<Vec<_>, _> = built_in().iter().map(|p| draw(&p.params)).collect();
+    Ok((PICTURE_SIZE, drawn?.concat()))
+}
+
 fn built_in() -> Vec<Preset> {
     BUILT_IN
         .iter()
@@ -651,15 +702,30 @@ mod tests {
 
     #[test]
     fn ready_made_presets_are_sound() {
-        for p in built_in() {
+        let pictures = pictures();
+        assert_eq!(pictures.len(), BUILT_IN.len());
+        for (p, picture) in built_in().into_iter().zip(pictures) {
             let coarse = Params {
                 resolution: PICTURE_VOXEL,
                 ..p.params
             };
-            let s = generate(&coarse).unwrap().stats;
+            let g = generate(&coarse).unwrap();
+            let s = g.stats;
             assert!(s.fit.fits, "{} doesn't fit the printer", p.name);
             assert_eq!(s.pieces, 1, "{} is in pieces", p.name);
             assert!(s.steady >= 5.0, "{} may tip over: {}", p.name, s.steady);
+            // A few pixels can differ from one kind of computer to another.
+            let now = picture::render(&g.mesh, PICTURE_SIZE, true);
+            let differs = now
+                .iter()
+                .zip(&picture)
+                .filter(|(a, b)| a.abs_diff(**b) > 24);
+            let share = differs.count() as f32 / now.len() as f32;
+            assert!(
+                share < 0.01,
+                "the picture of {} is out of date: run the preset_pictures example",
+                p.name
+            );
         }
     }
 

@@ -156,7 +156,8 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
 - **New shape** (or Space) picks a random seed and generates. **Regenerate**
   (or R) rebuilds with the same seed.
 - **Surprise me** (or B) picks a random sculpted shape with random settings.
-- With **Live** ticked, every slider change regenerates straight away.
+- With **Live** ticked, every slider change regenerates straight away: first a
+  rough draft, then the full detail.
 - **Simple** and **Advanced** switch between a few sliders and every setting. The
   app opens in simple mode and remembers which you used last. See
   [Simple mode](#simple-mode).
@@ -312,6 +313,9 @@ default.
 - Very close strands can leave a few "pinch" edges at coarse resolutions; the
   CLI reports them and Bambu Studio repairs them on import. Using `-r 0.5`
   usually removes them.
+- `cargo run --release -p stg-app --example preset_pictures` draws the pictures
+  of the ready-made presets again. They're built into the app, so run it after
+  changing or adding a preset.
 - `cargo run --release -p stg-core --example bench -- 1.5` times every kind of
   shape and fingerprints its mesh, to check that a speed-up changes nothing.
 - Seeds are reproducible forever: the random generator is built in rather than
