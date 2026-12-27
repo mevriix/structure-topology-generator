@@ -8,6 +8,7 @@
 mod blunt;
 pub mod combine;
 pub mod cradle;
+mod depth;
 mod dressing;
 pub mod ends;
 pub mod export;

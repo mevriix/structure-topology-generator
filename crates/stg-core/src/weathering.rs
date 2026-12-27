@@ -4,10 +4,14 @@
 //! inside the clean one. That lets the mesher skip empty space safely, and it
 //! means weathering never makes a part bigger than the printer check said.
 
+use std::sync::Arc;
+
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::depth::DepthMap;
 use crate::noise::{Perlin, sphere_field};
+use crate::sdf::Node;
 
 /// User-facing weathering settings. All zero = off.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,6 +67,7 @@ impl Weathering {
             crack_noise: Perlin::new(seed ^ 0xC2AC),
             pit_seed: seed ^ 0x9175,
             z_range,
+            depths: None,
         }
     }
 }
@@ -75,12 +80,24 @@ pub struct WeatherField {
     crack_noise: Perlin,
     pit_seed: u64,
     z_range: (f32, f32),
+    /// Real depths in the shape, so that seams between its parts aren't taken
+    /// for its surface.
+    depths: Option<Arc<DepthMap>>,
 }
 
 /// Fade-out distance next to protected faces, mm.
 const FACE_FADE: f32 = 4.0;
 
 impl WeatherField {
+    /// Weather `base`.
+    pub fn on(mut self, base: Node) -> Node {
+        self.depths = Some(Arc::new(DepthMap::new(&base)));
+        Node::Weather {
+            base: Box::new(base),
+            field: Box::new(self),
+        }
+    }
+
     pub fn max_depth(&self) -> f32 {
         self.w.max_depth()
     }
@@ -108,6 +125,15 @@ impl WeatherField {
         };
         if mask <= 0.0 {
             return d;
+        }
+        // Between two parts of the shape, `d` may be far too close to 0.
+        let clean = d;
+        let d = match &self.depths {
+            Some(depths) => depths.deepen(d, p),
+            None => d,
+        };
+        if d < -(depth + 0.5) {
+            return clean;
         }
         let mut out = d;
 
@@ -149,7 +175,7 @@ impl WeatherField {
             let cut = slab.max(-(d + w.cracks * mask));
             out = out.max(-cut);
         }
-        out
+        out.max(clean)
     }
 }
 
@@ -192,6 +218,23 @@ mod tests {
             );
             let d = (i as f32 * 0.37) % 16.0 - 12.0;
             assert!(f.apply(d, p) <= d + f.range_pad());
+        }
+    }
+
+    #[test]
+    fn seams_between_touching_parts_stay_solid() {
+        let slab = |z: f32| Node::Cuboid {
+            center: Vec3::Z * z,
+            half: Vec3::new(30.0, 30.0, 20.05),
+            rotation: 0.0,
+            chamfer: 0.0,
+        };
+        // They overlap by 0.1 mm, half way up.
+        let field = heavy().field(1, (0.0, 80.0));
+        let worn = field.on(Node::union(vec![slab(20.0), slab(60.0)]));
+        for i in 0..1600 {
+            let p = Vec3::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0, 40.0);
+            assert!(worn.eval(p) < 0.0, "hollow at {p}");
         }
     }
 

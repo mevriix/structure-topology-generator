@@ -334,11 +334,8 @@ impl Params {
         };
         let w = &self.weathering;
         let shape = if w.is_active() {
-            let field = Box::new(w.field(rng.fork(0xEA7).next_u64(), (0.0, self.height)));
-            let weather = |base: Node| Node::Weather {
-                base: Box::new(base),
-                field: field.clone(),
-            };
+            let field = w.field(rng.fork(0xEA7).next_u64(), (0.0, self.height));
+            let weather = |base: Node| field.on(base);
             // The band lies on a curve, so all of the rest is kept smooth.
             if w.protect_faces {
                 join(weather(shape))
@@ -410,10 +407,7 @@ impl Params {
             let field = self
                 .weathering
                 .field(rng.fork(0xEA7).next_u64(), (0.0, self.height));
-            Node::Weather {
-                base: Box::new(shape),
-                field: Box::new(field),
-            }
+            field.on(shape)
         } else {
             shape
         };
