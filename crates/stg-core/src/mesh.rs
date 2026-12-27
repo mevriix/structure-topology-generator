@@ -406,6 +406,49 @@ fn sample<'a>(shape: &'a Node, g: &Grid, stop: Stop) -> Vec<Block<'a>> {
         .collect()
 }
 
+/// Which points of a grid are inside a shape, x fastest.
+pub(crate) struct SolidPoints {
+    pub origin: Vec3,
+    pub spacing: f32,
+    pub dims: [usize; 3],
+    pub solid: Vec<bool>,
+}
+
+/// Look at a shape on a grid of its own. The spacing grows if there would be
+/// more than `max_points` otherwise. The outermost points are always outside.
+pub(crate) fn solid_points(shape: &Node, spacing: f32, max_points: usize) -> SolidPoints {
+    let g = Grid::fit(
+        shape,
+        MeshSettings {
+            voxel: spacing,
+            max_points,
+            ..Default::default()
+        },
+    );
+    let blocks = sample(shape, &g, &|| false);
+    let [nx, ny, nz] = g.dims;
+    let solid = (0..ny * nz)
+        .into_par_iter()
+        .flat_map_iter(|row| {
+            let (g, blocks) = (&g, &blocks);
+            (0..nx).map(move |x| {
+                let q = [x, row % ny, row / ny];
+                let d = match &blocks[g.block_index(q.map(|i| i / BLOCK))] {
+                    Block::Far(d) => *d,
+                    Block::Near { values, .. } => values[within(q.map(|i| i % BLOCK))],
+                };
+                d < 0.0
+            })
+        })
+        .collect();
+    SolidPoints {
+        origin: g.origin,
+        spacing: g.voxel,
+        dims: g.dims,
+        solid,
+    }
+}
+
 /// Far outside or deep inside: every point within `margin` has the same sign.
 fn far((lo, hi): (f32, f32), margin: f32) -> Option<f32> {
     if lo > margin {
