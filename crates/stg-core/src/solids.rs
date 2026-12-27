@@ -5,7 +5,8 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec2, Vec3};
 
-use crate::noise::Perlin;
+use crate::local::{Pieces, Set};
+use crate::noise::{Perlin, floor};
 use crate::rng::Rng;
 use crate::sdf::{Aabb, Node, smin};
 
@@ -108,16 +109,18 @@ impl Gem {
     }
 
     pub fn eval(&self, p: Vec3) -> f32 {
-        let far = |planes: &[(Vec3, f32)]| {
-            planes
-                .iter()
-                .map(|(n, d)| n.dot(p) - d)
-                .fold(f32::NEG_INFINITY, f32::max)
-        };
+        let far = |planes: &[(Vec3, f32)]| self::far(planes.iter(), p);
+        let split = self.torn.as_ref().map_or(self.planes.len(), |t| t.0);
+        let (whole, torn) = self.planes.split_at(split);
+        self.roughen(p, far(whole), far(torn))
+    }
+
+    /// The distance from those to the planes that are whole and those that
+    /// are torn.
+    fn roughen(&self, p: Vec3, whole: f32, torn: f32) -> f32 {
         match &self.torn {
-            None => far(&self.planes),
-            Some((from, rough)) => {
-                let (whole, torn) = (far(&self.planes[..*from]), far(&self.planes[*from..]));
+            None => whole,
+            Some((_, rough)) => {
                 // Too far off for the roughness to matter.
                 if whole > torn + 2.0 * rough.depth || torn.max(whole) > 4.0 + 2.0 * rough.depth {
                     return whole.max(torn);
@@ -128,18 +131,55 @@ impl Gem {
     }
 
     pub fn range(&self, p: Vec3) -> (f32, f32) {
-        let d = self
-            .planes
-            .iter()
-            .map(|(n, d)| n.dot(p) - d)
-            .fold(f32::NEG_INFINITY, f32::max);
+        self.pad(far(self.planes.iter(), p))
+    }
+
+    fn pad(&self, d: f32) -> (f32, f32) {
         let pad = self.torn.as_ref().map_or(0.0, |t| t.1.depth * 2.0);
         (d, d + pad)
+    }
+
+    /// The planes that are whole, and those that are torn.
+    fn sort(&self, some: Set) -> (Set, Set) {
+        some.split(self.torn.as_ref().map_or(self.planes.len(), |t| t.0))
     }
 
     pub fn bounds(&self) -> Aabb {
         self.bounds
     }
+}
+
+impl Pieces for Gem {
+    fn count(&self) -> usize {
+        self.planes.len()
+    }
+
+    fn eval_some(&self, p: Vec3, some: Set) -> f32 {
+        let (whole, torn) = self.sort(some);
+        let far = |some: Set| far(some.map(|i| &self.planes[i]), p);
+        self.roughen(p, far(whole), far(torn))
+    }
+
+    fn near(&self, p: Vec3, r: f32, some: Set) -> (Set, (f32, f32)) {
+        // Here the furthest one counts.
+        let (whole, torn) = self.sort(some);
+        let left = |some: Set| {
+            some.closest(2.0 * r, |i| {
+                let (n, d) = self.planes[i];
+                d - n.dot(p)
+            })
+        };
+        let ((whole, a), (torn, b)) = (left(whole), left(torn));
+        (whole.or(torn), self.pad(-a.min(b)))
+    }
+}
+
+/// How far `p` is out past the planes.
+#[inline]
+fn far<'a>(planes: impl Iterator<Item = &'a (Vec3, f32)>, p: Vec3) -> f32 {
+    planes
+        .map(|(n, d)| n.dot(p) - d)
+        .fold(f32::NEG_INFINITY, f32::max)
 }
 
 /// Corners of the solid behind all the planes.
@@ -700,22 +740,35 @@ impl Foam {
     /// gap between the first two.
     fn nearest(&self, p: Vec3) -> ([f32; 3], bool) {
         let q = (p - self.first) / self.cell;
-        let base = q.floor();
+        let (cell, base) = floor(q);
+        // How far off the cells from two before to two after are along each
+        // axis, squared.
+        let gaps: [[f32; 5]; 3] = std::array::from_fn(|k| {
+            std::array::from_fn(|i| {
+                let c = base[k] + (i as f32 - 2.0);
+                let off = (c - q[k]).max(q[k] - c - 1.0).max(0.0) * self.cell;
+                off * off
+            })
+        });
         let mut near = [(f32::INFINITY, 0.0); 3];
         for ring in 0..3i32 {
+            let gap = |k: usize, o: i32| gaps[k][(o + 2) as usize];
+            // The nearest cells of the ring are straight along the axes.
+            if (0..3).all(|k| gap(k, -ring).min(gap(k, ring)) >= near[2].0) {
+                break;
+            }
             for z in -ring..=ring {
                 for y in -ring..=ring {
-                    for x in -ring..=ring {
-                        if x.abs().max(y.abs()).max(z.abs()) != ring {
+                    // Those in between are in the rings before.
+                    let inner = z.abs().max(y.abs()) < ring;
+                    let step = if inner { 2 * ring as usize } else { 1 };
+                    for x in (-ring..=ring).step_by(step) {
+                        if gap(0, x) + gap(1, y) + gap(2, z) >= near[2].0 {
                             continue;
                         }
-                        let c = base + Vec3::new(x as f32, y as f32, z as f32);
-                        let off = (c - q).max(q - c - 1.0).max(Vec3::ZERO) * self.cell;
-                        if off.length_squared() >= near[2].0 {
-                            continue;
-                        }
+                        let at = [cell[0] + x, cell[1] + y, cell[2] + z];
                         let i: [usize; 3] =
-                            std::array::from_fn(|k| (c[k].max(0.0) as usize).min(self.dims[k] - 1));
+                            std::array::from_fn(|k| (at[k].max(0) as usize).min(self.dims[k] - 1));
                         let (at, id) =
                             self.bubbles[i[0] + self.dims[0] * (i[1] + self.dims[1] * i[2])];
                         let d = at.distance_squared(p);

@@ -3271,6 +3271,7 @@ dependencies = [
  "glam",
  "png",
  "pollster",
+ "rayon",
  "rfd",
  "serde",
  "stg-core",

@@ -27,12 +27,80 @@ pub trait Wrap: Sync {
     fn spread(&self, p: Vec3, r: f32) -> f32;
 }
 
+/// A node made of up to 64 pieces, of which only a few count at any one spot.
+/// Leaving out the others changes nothing at all.
+pub trait Pieces: Sync {
+    fn count(&self) -> usize;
+
+    /// The distance at `p`, going by some of the pieces only.
+    fn eval_some(&self, p: Vec3, some: Set) -> f32;
+
+    /// Those of `some` that count anywhere within `r` of `p`, and
+    /// [`Node::bound_range`] at `p`.
+    fn near(&self, p: Vec3, r: f32, some: Set) -> (Set, Range);
+}
+
+/// Some of the pieces of a [`Pieces`], a bit each. Goes through them in order.
+#[derive(Clone, Copy)]
+pub struct Set(u64);
+
+impl Set {
+    /// The first `n`, if there's room for that many.
+    fn first(n: usize) -> Option<Self> {
+        (1..=64).contains(&n).then(|| Self(u64::MAX >> (64 - n)))
+    }
+
+    pub fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn only(self, keep: impl Fn(usize) -> bool) -> Self {
+        Self(self.filter(|&i| keep(i)).fold(0, |bits, i| bits | 1 << i))
+    }
+
+    /// Those before number `at`, and the rest.
+    pub fn split(self, at: usize) -> (Self, Self) {
+        let before = 1u64.checked_shl(at as u32).map_or(u64::MAX, |b| b - 1);
+        (Self(self.0 & before), Self(self.0 & !before))
+    }
+
+    /// Those no more than `slack` further away than the nearest one, and how
+    /// far that one is.
+    #[inline]
+    pub fn closest(self, slack: f32, distance: impl Fn(usize) -> f32) -> (Self, f32) {
+        let mut all = [0.0; 64];
+        let mut nearest = f32::INFINITY;
+        for i in self {
+            all[i] = distance(i);
+            nearest = nearest.min(all[i]);
+        }
+        // A little to spare for rounding.
+        let limit = nearest + slack * 1.001 + 1e-3;
+        (self.only(|i| all[i] <= limit), nearest)
+    }
+}
+
+impl Iterator for Set {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        if self.0 == 0 {
+            return None;
+        }
+        let i = self.0.trailing_zeros();
+        self.0 &= self.0 - 1;
+        Some(i as usize)
+    }
+}
+
 /// The parts of a [`Node`] that matter in some region.
 #[derive(Clone)]
 pub(crate) enum Local<'a> {
     /// Used whole. Any kind of node can be; those with parts are only taken
     /// apart when [`Local::near`] gets to them.
     Whole(&'a Node),
+    Pieces(&'a dyn Pieces, Set),
     Union(Vec<Part<'a>>),
     SmoothUnion(Vec<Part<'a>>, f32),
     Subtract(Box<Local<'a>>, Box<Local<'a>>),
@@ -55,6 +123,7 @@ impl<'a> Local<'a> {
         // The same sums as in `Node::eval`, in the same order.
         match self {
             Local::Whole(n) => n.eval(p),
+            Local::Pieces(n, some) => n.eval_some(p, *some),
             Local::Union(parts) => {
                 let mut d = f32::INFINITY;
                 for c in parts {
@@ -110,8 +179,20 @@ impl<'a> Local<'a> {
                 Node::Flared(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Curl(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Combined(c) => combined(c, &c.parts().map(Local::Whole), p, r),
-                _ => (Local::Whole(n), n.bound_range(p)),
+                _ => {
+                    let made_of: Option<&dyn Pieces> = match n {
+                        Node::Tube(n) => Some(&**n),
+                        Node::Limb(n) => Some(&**n),
+                        Node::Gem(n) => Some(&**n),
+                        _ => None,
+                    };
+                    match made_of.and_then(|m| Some((m, Set::first(m.count())?))) {
+                        Some((m, all)) => pieces(m, all, p, r),
+                        None => (Local::Whole(n), n.bound_range(p)),
+                    }
+                }
             },
+            Local::Pieces(n, some) => pieces(*n, *some, p, r),
             Local::Union(parts) => union(
                 parts.iter().map(|c| (c.shape.clone(), c.bounds)),
                 None,
@@ -131,6 +212,11 @@ impl<'a> Local<'a> {
             Local::Combined(c, parts) => combined(c, parts, p, r),
         }
     }
+}
+
+fn pieces<'a>(n: &'a dyn Pieces, some: Set, p: Vec3, r: f32) -> (Local<'a>, Range) {
+    let (left, range) = n.near(p, r, some);
+    (Local::Pieces(n, left), range)
 }
 
 fn union<'a>(

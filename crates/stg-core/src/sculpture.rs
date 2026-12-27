@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::forms;
 use crate::generator::Params;
 use crate::lattice::spread;
-use crate::local::Wrap;
+use crate::local::{Pieces, Set, Wrap};
 use crate::noise::Perlin;
 use crate::rng::Rng;
-use crate::sdf::{Aabb, Node, rotate2, smin};
+use crate::sdf::{Aabb, Node, Turn, rotate2, smin};
 use crate::section::Section;
 use crate::styles::{cuboid, half_extents};
 
@@ -639,7 +639,7 @@ fn pores(p: &Params, s: &Site, a: &Sculpture, r: &mut Rng) -> Node {
             let out = edge(half, az).min(small * 1.1) + bulge;
             shell.openings.push(Ellipsoid {
                 centre: s.at(t, Vec2::from_angle(az) * out).extend(s.z(t)),
-                azimuth: s.rotation + az,
+                turn: Turn::new(-(s.rotation + az)),
                 roll: r.signed() * 1.1 * v,
                 radii: Vec3::new(
                     out * 0.55,
@@ -678,7 +678,7 @@ fn hollows(s: &Site, a: &Sculpture, n: usize, tiers: usize, r: &mut Rng) -> Vec<
             let size = snug * lerp(0.62, 0.98, a.openness) * (1.0 - 0.4 * v * r.f32());
             out.push(Ellipsoid {
                 centre: s.at(t, Vec2::from_angle(az) * reach * 1.08).extend(s.z(t)),
-                azimuth: s.rotation + az,
+                turn: Turn::new(-(s.rotation + az)),
                 roll: r.signed() * 0.9 * v,
                 radii: Vec3::new(
                     reach * lerp(0.6, 0.9, a.openness),
@@ -711,7 +711,7 @@ fn sweeps(p: &Params, s: &Site, a: &Sculpture, r: &mut Rng) -> Node {
     // A leaning void through the middle joins the hollows up.
     shell.openings.push(Ellipsoid {
         centre: s.at(0.5, Vec2::ZERO).extend(s.z(0.5)),
-        azimuth: r.range(0.0, TAU),
+        turn: Turn::new(-r.range(0.0, TAU)),
         roll: r.signed() * 0.6 * v,
         radii: Vec3::new(
             small * lerp(0.25, 0.5, a.openness),
@@ -784,6 +784,7 @@ fn ribs(s: &Site, a: &Sculpture, r: &mut Rng) -> Node {
             outline,
             origin: s.at(0.5, Vec2::ZERO),
             azimuth: s.rotation + az,
+            turn: Turn::new(-(s.rotation + az)),
             half_width: a.thickness * if lesser { 0.38 } else { 0.5 },
             chamfer: a.thickness * 0.18,
         })));
@@ -816,7 +817,8 @@ fn ribs(s: &Site, a: &Sculpture, r: &mut Rng) -> Node {
 pub struct Plate {
     rim: Vec<Vec2>,
     origin: Vec2,
-    rotation: f32,
+    /// Undoes the turn it's been given.
+    turn: Turn,
     z: f32,
     half_thick: f32,
     reach: f32,
@@ -828,7 +830,7 @@ impl Plate {
         Self {
             rim,
             origin,
-            rotation,
+            turn: Turn::new(-rotation),
             z,
             half_thick,
             reach,
@@ -837,10 +839,7 @@ impl Plate {
 
     pub fn eval(&self, p: Vec3) -> f32 {
         let dz = (p.z - self.z).abs() - self.half_thick;
-        let d = polygon(
-            &self.rim,
-            rotate2(p.truncate() - self.origin, -self.rotation),
-        );
+        let d = polygon(&self.rim, self.turn.apply(p.truncate() - self.origin));
         smax(d, dz, self.half_thick)
     }
 
@@ -1392,10 +1391,21 @@ impl Wrap for Grain {
 /// whole line, so there are no seams where its segments join.
 #[derive(Clone, Debug)]
 pub struct Tube {
-    points: Vec<(Vec3, f32)>,
+    segments: Vec<Segment>,
     /// Fastest the distance can change, given how quickly the radius does.
     steepest: f32,
     bounds: Aabb,
+}
+
+/// One straight stretch of a [`Tube`].
+#[derive(Clone, Debug)]
+struct Segment {
+    from: Vec3,
+    /// From one end to the other, and that length squared.
+    along: Vec3,
+    length2: f32,
+    /// Radius at either end.
+    radii: (f32, f32),
 }
 
 impl Tube {
@@ -1407,22 +1417,44 @@ impl Tube {
             .windows(2)
             .map(|w| (w[1].1 - w[0].1).abs() / w[0].0.distance(w[1].0).max(1e-3))
             .fold(0.0, f32::max);
+        let segments = points.windows(2).map(|w| {
+            let ((from, a), (to, b)) = (w[0], w[1]);
+            let along = to - from;
+            Segment {
+                from,
+                along,
+                length2: along.length_squared().max(1e-9),
+                radii: (a, b),
+            }
+        });
         Self {
-            points,
+            segments: segments.collect(),
             steepest: (1.0 + taper * taper).sqrt(),
             bounds,
         }
     }
 
     pub fn eval(&self, p: Vec3) -> f32 {
+        self.nearest(p, 0..self.segments.len())
+    }
+
+    /// Distance squared to the middle of a segment, and the radius there.
+    #[inline]
+    fn segment(&self, i: usize, p: Vec3) -> (f32, f32) {
+        let s = &self.segments[i];
+        let from = p - s.from;
+        let h = (from.dot(s.along) / s.length2).clamp(0.0, 1.0);
+        let d = (from - s.along * h).length_squared();
+        (d, lerp(s.radii.0, s.radii.1, h))
+    }
+
+    #[inline]
+    fn nearest(&self, p: Vec3, segments: impl Iterator<Item = usize>) -> f32 {
         let (mut best, mut radius) = (f32::INFINITY, 0.0);
-        for w in self.points.windows(2) {
-            let ((a, ra), (b, rb)) = (w[0], w[1]);
-            let (pa, ba) = (p - a, b - a);
-            let h = (pa.dot(ba) / ba.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            let d = (pa - ba * h).length_squared();
+        for i in segments {
+            let (d, r) = self.segment(i, p);
             if d < best {
-                (best, radius) = (d, lerp(ra, rb, h));
+                (best, radius) = (d, r);
             }
         }
         best.sqrt() - radius
@@ -1438,11 +1470,28 @@ impl Tube {
     }
 }
 
+impl Pieces for Tube {
+    fn count(&self) -> usize {
+        self.segments.len()
+    }
+
+    fn eval_some(&self, p: Vec3, some: Set) -> f32 {
+        self.nearest(p, some)
+    }
+
+    fn near(&self, p: Vec3, r: f32, some: Set) -> (Set, (f32, f32)) {
+        let (left, _) = some.closest(2.0 * r, |i| self.segment(i, p).0.sqrt());
+        let d = self.nearest(p, left) / self.steepest;
+        (left, (d, d))
+    }
+}
+
 /// A long, thin, arched leaf.
 #[derive(Clone, Debug)]
 pub struct Blade {
     origin: Vec2,
-    azimuth: f32,
+    /// Undoes the turn it's been given.
+    turn: Turn,
     length: f32,
     half_width: f32,
     half_thick: f32,
@@ -1471,7 +1520,7 @@ impl Blade {
     ) -> Self {
         let mut blade = Self {
             origin,
-            azimuth,
+            turn: Turn::new(-azimuth),
             length,
             half_width,
             half_thick,
@@ -1502,7 +1551,7 @@ impl Blade {
     }
 
     fn eval_with(&self, p: Vec3, safe: bool) -> f32 {
-        let q = rotate2(p.truncate() - self.origin, -self.azimuth);
+        let q = self.turn.apply(p.truncate() - self.origin);
         // The plan is an ellipse from just behind the origin to the tip.
         let radii = Vec2::new(self.length * 0.55, self.half_width);
         let e = (q - Vec2::new(self.length * 0.45, 0.0)) / radii;
@@ -1545,13 +1594,15 @@ pub struct Prism {
     outline: Vec<Vec2>,
     origin: Vec2,
     azimuth: f32,
+    /// Undoes the turn to `azimuth`.
+    turn: Turn,
     half_width: f32,
     chamfer: f32,
 }
 
 impl Prism {
     pub fn eval(&self, p: Vec3) -> f32 {
-        let q = rotate2(p.truncate() - self.origin, -self.azimuth);
+        let q = self.turn.apply(p.truncate() - self.origin);
         let d = polygon(&self.outline, Vec2::new(q.x, p.z));
         let w = q.y.abs() - self.half_width;
         let box_like = Vec2::new(d, w).max(Vec2::ZERO).length() + d.max(w).min(0.0);
@@ -1589,7 +1640,8 @@ fn polygon(v: &[Vec2], p: Vec2) -> f32 {
 #[derive(Clone, Debug)]
 struct Ellipsoid {
     centre: Vec3,
-    azimuth: f32,
+    /// Undoes the turn it's been given about the vertical.
+    turn: Turn,
     /// Tilt about the outward direction, radians.
     roll: f32,
     /// Outward, sideways and vertical.
@@ -1601,7 +1653,7 @@ impl Ellipsoid {
     /// it's a closer estimate near the surface, which blends better.
     fn eval(&self, p: Vec3, safe: bool) -> f32 {
         let q = p - self.centre;
-        let q = rotate2(q.truncate(), -self.azimuth).extend(q.z);
+        let q = self.turn.apply(q.truncate()).extend(q.z);
         let tilted = rotate2(Vec2::new(q.y, q.z), -self.roll);
         let q = Vec3::new(q.x, tilted.x, tilted.y);
         let k0 = (q / self.radii).length();

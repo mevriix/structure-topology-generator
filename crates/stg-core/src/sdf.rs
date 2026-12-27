@@ -471,8 +471,30 @@ impl Node {
 }
 
 pub fn rotate2(v: Vec2, angle: f32) -> Vec2 {
-    let (s, c) = angle.sin_cos();
-    Vec2::new(c * v.x - s * v.y, s * v.x + c * v.y)
+    if angle == 0.0 {
+        return v;
+    }
+    Turn::new(angle).apply(v)
+}
+
+/// [`rotate2`] by an angle that stays the same.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Turn {
+    sin: f32,
+    cos: f32,
+}
+
+impl Turn {
+    pub fn new(angle: f32) -> Self {
+        let (sin, cos) = angle.sin_cos();
+        Self { sin, cos }
+    }
+
+    #[inline]
+    pub fn apply(self, v: Vec2) -> Vec2 {
+        let Self { sin: s, cos: c } = self;
+        Vec2::new(c * v.x - s * v.y, s * v.x + c * v.y)
+    }
 }
 
 #[cfg(test)]

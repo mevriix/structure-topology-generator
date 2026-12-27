@@ -260,13 +260,27 @@ const LEAF: usize = 2;
 /// A block plus the first points of the next ones, which its cells reach.
 const PAD: usize = BLOCK + 1;
 
+/// Says whether to give up on a job, as nobody is waiting for it any more.
+/// Asked often, from many threads.
+pub type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
+
 pub fn mesh_sdf(shape: &Node, settings: MeshSettings) -> MeshOutput {
+    mesh_sdf_unless(shape, settings, &|| false).expect("nothing stops it")
+}
+
+/// [`mesh_sdf`], but `None` soon after `stop` says so.
+pub fn mesh_sdf_unless(shape: &Node, settings: MeshSettings, stop: Stop) -> Option<MeshOutput> {
     let grid = Grid::fit(shape, settings);
-    let mut blocks = sample(shape, &grid);
-    MeshOutput {
-        mesh: surface_nets(&grid, &mut blocks, settings.sharp, settings.min_tip),
-        voxel: grid.voxel,
+    let mut blocks = sample(shape, &grid, stop);
+    // Every step leaves gaps once it's told to stop, so none may follow.
+    if stop() {
+        return None;
     }
+    let mesh = surface_nets(&grid, &mut blocks, settings.sharp, settings.min_tip, stop)?;
+    Some(MeshOutput {
+        mesh,
+        voxel: grid.voxel,
+    })
 }
 
 struct Grid {
@@ -358,11 +372,14 @@ enum Block<'a> {
 
 /// Sample the field on the grid, skipping regions that are provably far from
 /// the surface (their points only need the right sign, never a crossing).
-fn sample<'a>(shape: &'a Node, g: &Grid) -> Vec<Block<'a>> {
+fn sample<'a>(shape: &'a Node, g: &Grid, stop: Stop) -> Vec<Block<'a>> {
     let whole = Local::Whole(shape);
     (0..g.block_count())
         .into_par_iter()
         .map(|i| {
+            if stop() {
+                return Block::Far(f32::INFINITY);
+            }
             let from = g.block_at(i).map(|b| b * BLOCK);
             // Reach across to the next blocks, for the edges that lead there.
             let r = BLOCK as f32 * 0.5 * g.voxel;
@@ -558,7 +575,13 @@ struct Patch {
     vertices: Vec<Vec3>,
 }
 
-fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Mesh {
+fn surface_nets(
+    g: &Grid,
+    blocks: &mut [Block],
+    sharp: bool,
+    min_tip: f32,
+    stop: Stop,
+) -> Option<Mesh> {
     // Only blocks where something changes sign take part.
     let mut active = active_blocks(g, blocks);
 
@@ -568,13 +591,18 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
         active
             .par_iter()
             .map(|(i, v)| match &blocks[*i] {
-                Block::Near { shape, .. } => edge_normals(g, shape, None, g.block_at(*i), v),
-                Block::Far(_) => Vec::new(),
+                Block::Near { shape, .. } if !stop() => {
+                    edge_normals(g, shape, None, g.block_at(*i), v)
+                }
+                _ => Vec::new(),
             })
             .collect()
     } else {
         Vec::new()
     };
+    if stop() {
+        return None;
+    }
     let cuts = (min_tip > 0.0)
         .then(|| find_cuts(g, blocks, &active, &normals, min_tip))
         .flatten();
@@ -590,12 +618,15 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
         normals = active
             .par_iter()
             .map(|(i, v)| match &blocks[*i] {
-                Block::Near { shape, .. } => {
+                Block::Near { shape, .. } if !stop() => {
                     edge_normals(g, shape, Some((cuts, &old[*i])), g.block_at(*i), v)
                 }
-                Block::Far(_) => Vec::new(),
+                _ => Vec::new(),
             })
             .collect();
+    }
+    if stop() {
+        return None;
     }
     // The shape in a block after cutting.
     let blocks = &*blocks;
@@ -615,6 +646,9 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
     let patches: Vec<Patch> = active
         .par_iter()
         .map(|(i, v)| {
+            if stop() {
+                return Patch::default();
+            }
             let at = g.block_at(*i);
             // Normals of this block and those after it, by corner.
             let near = CORNERS.map(|o| {
@@ -628,6 +662,9 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
         })
         .collect();
 
+    if stop() {
+        return None;
+    }
     let mut starts = Vec::with_capacity(patches.len());
     let mut total = 0;
     for p in &patches {
@@ -652,6 +689,9 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
         .par_iter()
         .map(|(i, v)| {
             let mut out = Vec::new();
+            if stop() {
+                return out;
+            }
             let from = g.block_at(*i).map(|b| b * BLOCK);
             let shape = shape_in(*i).filter(|_| sharp);
             crossed_edges(g, from, v, |q, axis, d0, _| {
@@ -692,10 +732,13 @@ fn surface_nets(g: &Grid, blocks: &mut [Block], sharp: bool, min_tip: f32) -> Me
         })
         .collect();
 
-    Mesh {
+    if stop() {
+        return None;
+    }
+    Some(Mesh {
         vertices,
         triangles: quads.concat(),
-    }
+    })
 }
 
 /// Whether to split a quad from corner 0 to 2 rather than from 1 to 3.

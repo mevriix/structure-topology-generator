@@ -11,7 +11,7 @@ use crate::headphones::Headphones;
 use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::limits;
-use crate::mesh::{Mesh, MeshSettings, mesh_sdf};
+use crate::mesh::{Mesh, MeshSettings, Stop, mesh_sdf_unless};
 use crate::pose::{self, Pose};
 use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
@@ -513,18 +513,29 @@ const MAX_POINTS: usize = 450_000_000;
 
 pub fn generate(params: &Params) -> Result<Generated, String> {
     let shape = params.build()?;
-    let out = mesh_sdf(
-        &shape,
+    let (mesh, stats) = realise(params, &shape, &|| false).expect("nothing stops it")?;
+    Ok(Generated { shape, mesh, stats })
+}
+
+/// Mesh what `params` builds. The resolution, sharp edges and thinnest tip only
+/// count here, so one shape will do for any of those. `None` soon after `stop`
+/// says so.
+pub fn realise(params: &Params, shape: &Node, stop: Stop) -> Option<Result<(Mesh, Stats), String>> {
+    let out = mesh_sdf_unless(
+        shape,
         MeshSettings {
             voxel: params.resolution,
             sharp: params.sharp_edges,
             min_tip: params.min_tip,
             max_points: MAX_POINTS,
         },
-    );
+        stop,
+    )?;
     let mut mesh = out.mesh;
     if mesh.triangles.is_empty() {
-        return Err("nothing is left of the shape with these settings".into());
+        return Some(Err(
+            "nothing is left of the shape with these settings".into()
+        ));
     }
     // Weathering can cut off tiny loose crumbs.
     let (crumbs_removed, pieces) = mesh.remove_crumbs(0.01);
@@ -541,7 +552,7 @@ pub fn generate(params: &Params) -> Result<Generated, String> {
         steady: steadiness(params, &mesh),
         fit: params.printer.check(&bounds),
     };
-    Ok(Generated { shape, mesh, stats })
+    Some(Ok((mesh, stats)))
 }
 
 #[cfg(test)]
@@ -571,6 +582,26 @@ mod tests {
         );
         assert!(s.bounds.min.z.abs() < 1e-4);
         assert_eq!(s.pieces, 1);
+    }
+
+    #[test]
+    fn stops_when_told_to() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let p = quick();
+        let shape = p.build().unwrap();
+        let run = |after: usize| {
+            let asked = AtomicUsize::new(0);
+            let stop = || asked.fetch_add(1, Relaxed) >= after;
+            (realise(&p, &shape, &stop), asked.into_inner())
+        };
+        let (done, asked) = run(usize::MAX);
+        let (mesh, _) = done.unwrap().unwrap();
+        assert_eq!(mesh.vertices, generate(&p).unwrap().mesh.vertices);
+        // However far it has got.
+        for part in 0..20 {
+            let after = asked * part / 20;
+            assert!(run(after).0.is_none(), "after {after} of {asked}");
+        }
     }
 
     #[test]

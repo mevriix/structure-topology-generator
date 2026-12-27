@@ -7,7 +7,8 @@ edition = "2024"
 license = "MIT"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 
 # Meshing is slow unoptimised; keep dev/test builds fast enough to use.
 [profile.dev.package."*"]

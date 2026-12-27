@@ -1,37 +1,77 @@
 //! Runs generation off the UI thread so the window stays responsive.
+//!
+//! A preview comes in two steps: first a rough draft, in a fraction of the time,
+//! then the shape at full detail. Once a draft is on screen, a newer preview
+//! doesn't wait for the full detail of the one before, which is given up on.
 
-use std::path::PathBuf;
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use stg_core::generator::Stats;
+use stg_core::generator::{Stats, realise};
 use stg_core::{Params, export, generate};
 
 use crate::drawable::Drawable;
 
+/// A draft that took less than this isn't shown: the full detail won't be long,
+/// and going from one to the other so soon would only flicker.
+const QUICK: Duration = Duration::from_millis(15);
+/// How much coarser a draft is.
+const ROUGH: f32 = 2.0;
+/// How many triangles of finished previews to remember, all together. Takes
+/// about 25 bytes each.
+const REMEMBERED: usize = 4_000_000;
+
 pub enum Outcome {
-    Preview {
-        job: u64,
+    /// The full detail is still to come.
+    Draft {
         params: Params,
-        result: Result<(Drawable, Stats), String>,
+        mesh: Arc<Drawable>,
+        stats: Stats,
+    },
+    Preview {
+        params: Params,
+        result: Result<(Arc<Drawable>, Stats), String>,
         took: Duration,
     },
     Exported {
         path: PathBuf,
+        /// The voxel size asked for, mm.
+        resolution: f32,
         result: Result<Stats, String>,
         took: Duration,
     },
 }
 
+/// A preview that's being made.
+struct Running {
+    job: u64,
+    /// Its draft is done and handed over.
+    drafted: bool,
+}
+
+struct Finished {
+    params: Params,
+    mesh: Arc<Drawable>,
+    stats: Stats,
+    took: Duration,
+}
+
 pub struct Worker {
-    tx: Sender<Outcome>,
-    rx: Receiver<Outcome>,
-    next_job: u64,
-    /// Most recent preview job; older results are dropped.
-    pub latest: u64,
-    pub previews_running: usize,
-    pub exports_running: usize,
+    /// Outcomes, with the number of the job for previews.
+    tx: Sender<(u64, Outcome)>,
+    rx: Receiver<(u64, Outcome)>,
+    /// The preview that's wanted. Threads working on any other give up.
+    wanted: Arc<AtomicU64>,
+    running: Option<Running>,
+    /// The latest previews, newest last, to go back to at once.
+    finished: Vec<Finished>,
+    exports_running: usize,
 }
 
 impl Default for Worker {
@@ -46,33 +86,84 @@ impl Worker {
         Self {
             tx,
             rx,
-            next_job: 0,
-            latest: 0,
-            previews_running: 0,
+            wanted: Arc::default(),
+            running: None,
+            finished: Vec::new(),
             exports_running: 0,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.previews_running > 0 || self.exports_running > 0
+        self.running.is_some() || self.exporting()
     }
 
+    pub fn exporting(&self) -> bool {
+        self.exports_running > 0
+    }
+
+    /// Whether a new preview should wait, as there's nothing to show yet for
+    /// the one before. Without that, dragging a slider would show nothing at
+    /// all until it stops.
+    pub fn must_wait(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| !r.drafted)
+    }
+
+    /// Give up on the preview that's being made.
+    pub fn stop_preview(&mut self) {
+        self.wanted.fetch_add(1, Ordering::Relaxed);
+        self.running = None;
+    }
+
+    /// Start on a preview, instead of any that's still being made.
     pub fn preview(&mut self, params: Params, ctx: &eframe::egui::Context) {
-        self.next_job += 1;
-        let job = self.next_job;
-        self.latest = job;
-        self.previews_running += 1;
+        let job = self.wanted.fetch_add(1, Ordering::Relaxed) + 1;
+        self.running = Some(Running {
+            job,
+            drafted: false,
+        });
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let send = move |outcome| {
+            let _ = tx.send((job, outcome));
+            ctx.request_repaint();
+        };
+        if let Some(i) = self.finished.iter().position(|f| f.params == params) {
+            let f = self.finished.remove(i);
+            send(Outcome::Preview {
+                params,
+                result: Ok((f.mesh.clone(), f.stats)),
+                took: f.took,
+            });
+            return;
+        }
+        let wanted = self.wanted.clone();
         thread::spawn(move || {
             let start = Instant::now();
-            let result = generate(&params).map(|g| (Drawable::new(&g.mesh), g.stats));
-            let _ = tx.send(Outcome::Preview {
-                job,
-                params,
-                result,
-                took: start.elapsed(),
+            let stop = || wanted.load(Ordering::Relaxed) != job;
+            let made = unless_it_panics(|| {
+                let shape = params.build()?;
+                let rough = draft(&params);
+                // If the draft goes wrong, the full detail may still be fine.
+                if let Some(Ok((mesh, stats))) = realise(&rough, &shape, &stop)
+                    && start.elapsed() > QUICK
+                {
+                    send(Outcome::Draft {
+                        params: params.clone(),
+                        mesh: Arc::new(Drawable::new(&mesh)),
+                        stats,
+                    });
+                }
+                realise(&params, &shape, &stop)
+                    .map(|made| made.map(|(mesh, stats)| (Arc::new(Drawable::new(&mesh)), stats)))
+                    .transpose()
             });
-            ctx.request_repaint();
+            // Otherwise it was stopped, and a newer one has taken over.
+            if let Some(result) = made.transpose() {
+                send(Outcome::Preview {
+                    params,
+                    result,
+                    took: start.elapsed(),
+                });
+            }
         });
     }
 
@@ -83,31 +174,160 @@ impl Worker {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         thread::spawn(move || {
             let start = Instant::now();
-            let result = (|| {
-                let g = generate(&params)?;
-                let name = format!("stg seed {}", params.seed);
-                export::write_file(&g.mesh, &path, &name).map_err(|e| e.to_string())?;
-                let text = toml::to_string_pretty(&params).map_err(|e| e.to_string())?;
-                std::fs::write(path.with_extension("toml"), text).map_err(|e| e.to_string())?;
-                Ok(g.stats)
-            })();
-            let _ = tx.send(Outcome::Exported {
+            let result = unless_it_panics(|| write(&params, &path));
+            let outcome = Outcome::Exported {
                 path,
+                resolution: params.resolution,
                 result,
                 took: start.elapsed(),
-            });
+            };
+            let _ = tx.send((0, outcome));
             ctx.request_repaint();
         });
     }
 
+    /// What's come in since the last time. Leaves out previews that have been
+    /// overtaken by a newer one.
     pub fn poll(&mut self) -> Vec<Outcome> {
-        let out: Vec<Outcome> = self.rx.try_iter().collect();
-        for o in &out {
-            match o {
-                Outcome::Preview { .. } => self.previews_running -= 1,
+        let mut out = Vec::new();
+        for (job, outcome) in self.rx.try_iter() {
+            let current = self.running.as_mut().filter(|r| r.job == job);
+            match &outcome {
                 Outcome::Exported { .. } => self.exports_running -= 1,
+                Outcome::Draft { .. } => match current {
+                    Some(running) => running.drafted = true,
+                    None => continue,
+                },
+                Outcome::Preview {
+                    params,
+                    result,
+                    took,
+                } => {
+                    if current.is_none() {
+                        continue;
+                    }
+                    self.running = None;
+                    if let Ok((mesh, stats)) = result {
+                        self.finished.push(Finished {
+                            params: params.clone(),
+                            mesh: mesh.clone(),
+                            stats: *stats,
+                            took: *took,
+                        });
+                    }
+                }
             }
+            out.push(outcome);
+        }
+        let mut total: usize = self.finished.iter().map(|f| f.stats.triangles).sum();
+        while total > REMEMBERED && !self.finished.is_empty() {
+            total -= self.finished.remove(0).stats.triangles;
         }
         out
+    }
+}
+
+/// Settings for a rough version of the same shape. Finding hard edges and thin
+/// tips takes most of the time, and hardly shows at this size.
+fn draft(params: &Params) -> Params {
+    Params {
+        resolution: params.resolution * ROUGH,
+        sharp_edges: false,
+        min_tip: 0.0,
+        ..params.clone()
+    }
+}
+
+fn write(params: &Params, path: &Path) -> Result<Stats, String> {
+    let g = generate(params)?;
+    let name = format!("stg seed {}", params.seed);
+    export::write_file(&g.mesh, path, &name).map_err(|e| e.to_string())?;
+    let text = toml::to_string_pretty(params).map_err(|e| e.to_string())?;
+    std::fs::write(path.with_extension("toml"), text).map_err(|e| e.to_string())?;
+    Ok(g.stats)
+}
+
+/// Turns a crash into an error, so that the app doesn't wait forever.
+fn unless_it_panics<T>(job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|panic| {
+        let why = message(&*panic);
+        Err(format!("something went wrong inside the app ({why})"))
+    })
+}
+
+fn message(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<String>().map(String::as_str);
+    text.or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no details")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything up to the next finished preview.
+    fn wait(w: &mut Worker) -> Vec<Outcome> {
+        let start = Instant::now();
+        let mut all = Vec::new();
+        while !matches!(all.last(), Some(Outcome::Preview { .. })) {
+            assert!(start.elapsed().as_secs() < 60, "nothing came");
+            all.append(&mut w.poll());
+            thread::sleep(Duration::from_millis(1));
+        }
+        all
+    }
+
+    fn seed(seed: u64) -> Params {
+        Params {
+            seed,
+            resolution: 1.5,
+            ..Default::default()
+        }
+    }
+
+    fn finished(all: &[Outcome]) -> (&Params, &Arc<Drawable>) {
+        match all.last() {
+            Some(Outcome::Preview {
+                params,
+                result: Ok((mesh, _)),
+                ..
+            }) => (params, mesh),
+            _ => panic!("no preview"),
+        }
+    }
+
+    #[test]
+    fn only_the_newest_preview_is_finished() {
+        let (mut w, ctx) = (Worker::new(), Default::default());
+        for i in 1..=5 {
+            w.preview(seed(i), &ctx);
+        }
+        let all = wait(&mut w);
+        for o in &all {
+            if let Outcome::Draft { params, .. } | Outcome::Preview { params, .. } = o {
+                assert_eq!(params.seed, 5);
+            }
+        }
+        assert!(!w.busy());
+        thread::sleep(Duration::from_millis(300));
+        assert!(w.poll().is_empty(), "an old one still came in");
+    }
+
+    #[test]
+    fn going_back_gives_the_same_mesh_at_once() {
+        let (mut w, ctx) = (Worker::new(), Default::default());
+        w.preview(seed(1), &ctx);
+        let first = wait(&mut w);
+        w.preview(seed(2), &ctx);
+        wait(&mut w);
+        w.preview(seed(1), &ctx);
+        let again = w.poll();
+        assert!(Arc::ptr_eq(finished(&first).1, finished(&again).1));
+    }
+
+    #[test]
+    fn a_crash_becomes_an_error() {
+        let e = unless_it_panics::<()>(|| panic!("number {}", 7)).unwrap_err();
+        assert!(e.contains("number 7"), "{e}");
     }
 }

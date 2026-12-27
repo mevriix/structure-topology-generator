@@ -9,6 +9,7 @@ anyhow = "1.0.105"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 eframe = { version = "0.38.1", features = ["persistence"] }
 glam = "0.34.3"
+rayon = "1.12"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 stg-core = { version = "0.1.0", path = "../stg-core" }

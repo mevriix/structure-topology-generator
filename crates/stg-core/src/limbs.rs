@@ -4,14 +4,14 @@
 //! [`crate::ends`] decides where a limb runs, as a [`Spine`]; this module
 //! gives it a body.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 use glam::{Quat, Vec2, Vec3};
 
 use crate::dressing;
 use crate::generator::{Params, Style};
 use crate::lattice::Pattern;
-use crate::local::Wrap;
+use crate::local::{Pieces, Set, Wrap};
 use crate::rng::Rng;
 use crate::sculpture::{Shape, Tilted, marks};
 use crate::sdf::{Aabb, Node, smin};
@@ -545,10 +545,12 @@ pub struct Limb {
     /// Half width and height relative to the radius.
     aspect: Vec2,
     square: bool,
-    /// Ends are as wide as the bar, rather than as thin as it is flat.
-    full_ends: bool,
+    /// Half extents across, over and along, relative to the radius.
+    section: Vec3,
     /// Fastest the distance can change.
     steepest: f32,
+    /// The same for a single piece, without leaving anything out.
+    piece_steepest: f32,
     bounds: Aabb,
 }
 
@@ -647,44 +649,82 @@ impl Limb {
                 }
             })
             .collect();
+        // Ends are as thin as the bar is flat, unless they're full.
+        let end = if full_ends { 1.0 } else { aspect.min_element() };
+        let section = aspect.extend(end);
+        let corner = (0.95 * (aspect.x + aspect.y) + 0.25 * section.min_element()) * FRAC_1_SQRT_2;
+        let growth = if square {
+            section.length().max(corner)
+        } else {
+            section.max_element()
+        };
         Self {
             pieces,
             aspect,
             square,
-            full_ends,
+            section,
+            piece_steepest: 1.0 + taper * growth,
             steepest: 1.0 + taper * aspect.max_element(),
             bounds,
         }
     }
 
     pub fn eval(&self, p: Vec3) -> f32 {
-        let mut best = f32::INFINITY;
-        for piece in &self.pieces {
-            let from = p - piece.from;
-            let h = (from.dot(piece.along) / piece.length2).clamp(0.0, 1.0);
-            let r = piece.radius.0 + piece.radius.1 * h;
-            let v = from - piece.along * h;
-            let q = Vec3::from_array(piece.axes.map(|a| v.dot(a))).abs();
-            let end = if self.full_ends {
-                1.0
-            } else {
-                self.aspect.min_element()
-            };
-            let half = Vec3::new(self.aspect.x, self.aspect.y, end) * r;
-            let d = if self.square {
-                let e = q - half * 0.95;
-                let flat = e.max(Vec3::ZERO).length() + e.max_element().min(0.0);
-                // Knock the long edges off.
-                let bevel = half.min_element() * 0.25;
-                flat.max((e.x + e.y + bevel) * std::f32::consts::FRAC_1_SQRT_2)
-            } else if self.aspect == Vec2::ONE {
-                v.length() - r
-            } else {
-                ((q / half).length() - 1.0) * half.min_element()
-            };
-            best = best.min(d);
+        self.nearest(p, 0..self.pieces.len())
+    }
+
+    /// Distance to the nearest of some of the pieces.
+    #[inline]
+    fn nearest(&self, p: Vec3, pieces: impl Iterator<Item = usize>) -> f32 {
+        // Which kind it is gets settled just once, outside the loop.
+        if self.square {
+            pieces.fold(f32::INFINITY, |d, i| d.min(self.square(i, p)))
+        } else if self.aspect == Vec2::ONE {
+            pieces.fold(f32::INFINITY, |d, i| d.min(self.round(i, p)))
+        } else {
+            pieces.fold(f32::INFINITY, |d, i| d.min(self.oval(i, p)))
         }
-        best
+    }
+
+    /// Position relative to the nearest point on a piece's line, and the
+    /// radius there.
+    #[inline(always)]
+    fn off_line(&self, i: usize, p: Vec3) -> (Vec3, f32) {
+        let piece = &self.pieces[i];
+        let from = p - piece.from;
+        let h = (from.dot(piece.along) / piece.length2).clamp(0.0, 1.0);
+        (from - piece.along * h, piece.radius.0 + piece.radius.1 * h)
+    }
+
+    #[inline(always)]
+    fn round(&self, i: usize, p: Vec3) -> f32 {
+        let (v, r) = self.off_line(i, p);
+        v.length() - r
+    }
+
+    #[inline(always)]
+    fn oval(&self, i: usize, p: Vec3) -> f32 {
+        let (v, r) = self.off_line(i, p);
+        let half = self.section * r;
+        ((self.across(i, v) / half).length() - 1.0) * half.min_element()
+    }
+
+    #[inline(always)]
+    fn square(&self, i: usize, p: Vec3) -> f32 {
+        let (v, r) = self.off_line(i, p);
+        let half = self.section * r;
+        let e = self.across(i, v) - half * 0.95;
+        let flat = e.max(Vec3::ZERO).length() + e.max_element().min(0.0);
+        // Knock the long edges off.
+        let bevel = half.min_element() * 0.25;
+        flat.max((e.x + e.y + bevel) * FRAC_1_SQRT_2)
+    }
+
+    /// `v` along each of a piece's own directions.
+    #[inline(always)]
+    fn across(&self, i: usize, v: Vec3) -> Vec3 {
+        let [x, y, z] = self.pieces[i].axes;
+        Vec3::new(v.dot(x), v.dot(y), v.dot(z)).abs()
     }
 
     pub fn range(&self, p: Vec3) -> (f32, f32) {
@@ -694,6 +734,23 @@ impl Limb {
 
     pub fn bounds(&self) -> Aabb {
         self.bounds
+    }
+}
+
+impl Pieces for Limb {
+    fn count(&self) -> usize {
+        self.pieces.len()
+    }
+
+    fn eval_some(&self, p: Vec3, some: Set) -> f32 {
+        self.nearest(p, some)
+    }
+
+    fn near(&self, p: Vec3, r: f32, some: Set) -> (Set, (f32, f32)) {
+        let slack = 2.0 * r * self.piece_steepest;
+        let (left, d) = some.closest(slack, |i| self.nearest(p, i..i + 1));
+        let d = d / self.steepest;
+        (left, (d, d))
     }
 }
 
