@@ -58,7 +58,7 @@ impl<'a> Local<'a> {
             Local::Union(parts) => {
                 let mut d = f32::INFINITY;
                 for c in parts {
-                    if c.bounds.distance(p) < d {
+                    if c.bounds.matters(p, d) {
                         d = d.min(c.shape.eval(p));
                     }
                 }
@@ -67,7 +67,7 @@ impl<'a> Local<'a> {
             Local::SmoothUnion(parts, k) => {
                 let mut d = f32::INFINITY;
                 for c in parts {
-                    if c.bounds.distance(p) < d + k {
+                    if c.bounds.matters(p, d + k) {
                         d = smin(d, c.shape.eval(p), *k);
                     }
                 }
@@ -154,14 +154,13 @@ fn union<'a>(
             continue;
         }
         let (shape, range) = shape.near(p, r);
-        if far < hi + blend {
+        if bounds.matters(p, hi + blend) {
             (lo, hi) = (smin(lo, range.0, blend), smin(hi, range.1, blend));
         }
         nearest = nearest.min(range.1);
         kept.push((Part { shape, bounds }, range.0));
     }
-    // Inside a part, `eval` stops looking at the ones after it, so a part that
-    // reaches in here counts even where another goes deeper.
+    // A part that reaches in here counts even where another goes deeper.
     kept.retain(|(_, lo)| *lo <= (nearest + slack).max(r));
     let mut kept: Vec<Part> = kept.into_iter().map(|(c, _)| c).collect();
     let shape = match k {
