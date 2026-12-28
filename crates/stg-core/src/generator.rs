@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::combine::Combined;
 pub use crate::combine::{Combine, Way};
+use crate::depth::Filled;
 use crate::ends::{self, End};
 use crate::headphones::Headphones;
 use crate::lattice::lattice;
@@ -288,6 +289,17 @@ impl Params {
         })
     }
 
+    /// Basalt's columns are packed tight, but their worn edges leave thin shafts
+    /// between them. Gaps in the other styles are meant to be there.
+    fn close_crevices(&self, shape: Node) -> Node {
+        let packed = |s: &Style| matches!(s, Style::Sculpture(s) if s.shape == Shape::Basalt);
+        if packed(&self.style) || self.combine.as_ref().is_some_and(|c| packed(&c.style)) {
+            Node::Filled(Box::new(Filled::new(shape)))
+        } else {
+            shape
+        }
+    }
+
     /// A headphone stand with its rest still level, straight above the base.
     fn build_headphone_stand(&self, h: &Headphones) -> Node {
         let mut rng = Rng::new(self.seed);
@@ -322,6 +334,7 @@ impl Params {
         } else {
             ends::grow(self, column)
         };
+        let shape = self.close_crevices(shape);
         let shape = Node::intersect(shape, rest.below(h.rest.thickness * 0.4));
         let top = rest.below(0.0);
         let join = |shape: Node| {
@@ -403,6 +416,7 @@ impl Params {
             }
             Node::smooth_union(plates, blend)
         };
+        let shape = self.close_crevices(shape);
         let shape = if self.weathering.is_active() {
             let field = self
                 .weathering
@@ -721,6 +735,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn basalt_is_solid_inside() {
+        let p = Params {
+            style: Style::Sculpture(Sculpture::new(Shape::Basalt)),
+            ..quick()
+        };
+        let shape = p.build().unwrap();
+        // Half way up, hardly anything with solid material all round is hollow.
+        let air = |q: Vec3| shape.eval(q) > 0.0;
+        let (mut solid, mut hollow) = (0, 0);
+        for i in 0..320 * 320 {
+            let at = Vec3::new((i % 320) as f32 - 160.0, (i / 320) as f32 - 160.0, 100.0) * 0.5;
+            let mut around = (0..18).map(|k| match k {
+                16 => Vec3::Z,
+                17 => -Vec3::Z,
+                _ => Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0).extend(0.0),
+            });
+            let boxed_in = around.all(|d| [4.0, 6.0, 8.0].iter().all(|s| !air(at + d * *s)));
+            if boxed_in {
+                solid += 1;
+                hollow += air(at) as usize;
+            }
+        }
+        assert!(solid > 5000, "only {solid} points");
+        assert!(hollow < 10, "{hollow} of {solid} points are hollow");
     }
 
     #[test]

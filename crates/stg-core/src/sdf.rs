@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 
 use crate::combine::Combined;
 use crate::cradle::Flank;
+use crate::depth::Filled;
 use crate::ends::{Extend, Skin};
 use crate::headphones::{Flared, Saddle};
 use crate::lattice::{Sheet, Struts};
@@ -155,6 +156,8 @@ pub enum Node {
         base: Box<Node>,
         field: Box<WeatherField>,
     },
+    /// A shape without crevices inside (see `depth.rs`).
+    Filled(Box<Filled>),
     /// A shape bent so its top plate is tilted or slid across (see [`crate::pose`]).
     Pose(Box<Pose>),
     /// Two styles in one shape (see [`crate::combine`]).
@@ -288,6 +291,7 @@ impl Node {
             Node::Warp(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Grain(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Pose(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Filled(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Extend(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Flared(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Saddle(n) => n.eval(p),
@@ -360,6 +364,7 @@ impl Node {
             Node::Warp(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Grain(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Pose(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Filled(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Extend(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Flared(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Saddle(n) => n.range(p),
@@ -444,6 +449,7 @@ impl Node {
             Node::Warp(n) => n.bounds(),
             Node::Grain(n) => n.bounds(),
             Node::Pose(n) => n.bounds(),
+            Node::Filled(n) => n.bounds(),
             Node::Combined(n) => n.bounds(),
             Node::Extend(n) => n.bounds(),
             Node::Flared(n) => n.bounds(),

@@ -406,17 +406,23 @@ fn sample<'a>(shape: &'a Node, g: &Grid, stop: Stop) -> Vec<Block<'a>> {
         .collect()
 }
 
-/// Which points of a grid are inside a shape, x fastest.
-pub(crate) struct SolidPoints {
+/// Points of a grid, and which of them passed a test, x fastest.
+pub(crate) struct GridPoints {
     pub origin: Vec3,
     pub spacing: f32,
     pub dims: [usize; 3],
-    pub solid: Vec<bool>,
+    pub hits: Vec<bool>,
 }
 
-/// Look at a shape on a grid of its own. The spacing grows if there would be
+/// Test the distance to a shape on a grid of its own. Well away from the surface
+/// it's only a rough one, but over two steps. The spacing grows if there would be
 /// more than `max_points` otherwise. The outermost points are always outside.
-pub(crate) fn solid_points(shape: &Node, spacing: f32, max_points: usize) -> SolidPoints {
+pub(crate) fn grid_points(
+    shape: &Node,
+    spacing: f32,
+    max_points: usize,
+    test: impl Fn(f32) -> bool + Sync,
+) -> GridPoints {
     let g = Grid::fit(
         shape,
         MeshSettings {
@@ -427,7 +433,8 @@ pub(crate) fn solid_points(shape: &Node, spacing: f32, max_points: usize) -> Sol
     );
     let blocks = sample(shape, &g, &|| false);
     let [nx, ny, nz] = g.dims;
-    let solid = (0..ny * nz)
+    let test = &test;
+    let hits = (0..ny * nz)
         .into_par_iter()
         .flat_map_iter(|row| {
             let (g, blocks) = (&g, &blocks);
@@ -437,15 +444,15 @@ pub(crate) fn solid_points(shape: &Node, spacing: f32, max_points: usize) -> Sol
                     Block::Far(d) => *d,
                     Block::Near { values, .. } => values[within(q.map(|i| i % BLOCK))],
                 };
-                d < 0.0
+                test(d)
             })
         })
         .collect();
-    SolidPoints {
+    GridPoints {
         origin: g.origin,
         spacing: g.voxel,
         dims: g.dims,
-        solid,
+        hits,
     }
 }
 
