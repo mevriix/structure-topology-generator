@@ -9,6 +9,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
 use stg_core::generator::{Combine, Sculpture, Stats, Style};
+use stg_core::simplify::DEFAULT_TOLERANCE;
 
 use crate::drawable::Drawable;
 use crate::panel::{self, Mode, Tab};
@@ -30,6 +31,8 @@ pub(crate) struct Settings {
     pub(crate) preview_resolution: f32,
     /// Voxel size used when exporting, mm.
     pub(crate) export_resolution: f32,
+    /// How far an export may stray from the full mesh to save triangles, mm.
+    pub(crate) export_tolerance: f32,
     /// Regenerate automatically whenever a parameter changes.
     auto_update: bool,
     last_folder: Option<PathBuf>,
@@ -46,6 +49,7 @@ impl Default for Settings {
             params: Params::default(),
             preview_resolution: 1.5,
             export_resolution: 0.5,
+            export_tolerance: DEFAULT_TOLERANCE,
             auto_update: true,
             last_folder: None,
             mode: Mode::default(),
@@ -221,13 +225,16 @@ impl App {
                     took,
                 } => {
                     self.message = Some(match result {
-                        Ok(s) => {
+                        Ok((s, before)) => {
                             let mut text = format!(
-                                "Saved {} ({} triangles, {:.1}s)",
+                                "Saved {} ({} triangles",
                                 path.file_name().unwrap_or_default().to_string_lossy(),
                                 s.triangles,
-                                took.as_secs_f32()
                             );
+                            if s.triangles < before {
+                                text += &format!(", simplified from {before}");
+                            }
+                            text += &format!(", {:.1}s)", took.as_secs_f32());
                             if s.voxel > resolution * 1.01 {
                                 text += &format!(
                                     ". Its detail is {:.2} mm, not {resolution:.2}: that's the \
@@ -279,7 +286,8 @@ impl App {
                 ..p.clone()
             };
             self.message = Some((format!("Exporting at {:.2} mm…", params.resolution), false));
-            self.worker.export(params, path, ctx);
+            self.worker
+                .export(params, self.s.export_tolerance, path, ctx);
         }
     }
 
@@ -455,6 +463,7 @@ impl App {
                     panel::Quality {
                         preview: &mut self.s.preview_resolution,
                         export: &mut self.s.export_resolution,
+                        tolerance: &mut self.s.export_tolerance,
                     },
                 );
                 ui.add_space(8.0);

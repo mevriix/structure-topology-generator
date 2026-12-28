@@ -7,7 +7,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use stg_core::generator::{Combine, Sculpture, Style};
-use stg_core::{Params, export, generate};
+use stg_core::{Params, export, generate, simplify};
 
 mod preview;
 
@@ -51,6 +51,10 @@ enum Cmd {
         /// Override the voxel size in mm (1.0 preview, 0.5 final).
         #[arg(short, long)]
         resolution: Option<f32>,
+        /// Leave out triangles that aren't needed to stay this close to the full
+        /// mesh, in mm. 0 keeps them all.
+        #[arg(short, long, default_value_t = simplify::DEFAULT_TOLERANCE)]
+        tolerance: f32,
         /// Output file; the extension (.stl or .3mf) picks the format.
         /// With --count, the seed is added to the name.
         #[arg(short, long, default_value = "shape.3mf")]
@@ -73,6 +77,7 @@ fn main() -> Result<()> {
             random,
             headphones,
             resolution,
+            tolerance,
             out,
             preview,
         } => {
@@ -105,22 +110,30 @@ fn main() -> Result<()> {
                 } else {
                     out.clone()
                 };
-                run(&params, &path, config.as_deref(), preview)?;
+                run(&params, tolerance, &path, config.as_deref(), preview)?;
             }
         }
     }
     Ok(())
 }
 
-fn run(params: &Params, out: &Path, config: Option<&Path>, preview: bool) -> Result<()> {
+fn run(
+    params: &Params,
+    tolerance: f32,
+    out: &Path,
+    config: Option<&Path>,
+    preview: bool,
+) -> Result<()> {
     let started = Instant::now();
-    let g = generate(params).map_err(anyhow::Error::msg)?;
+    let mut g = generate(params).map_err(anyhow::Error::msg)?;
     if export::Format::from_path(out).is_none() {
         bail!(
             "unknown output format for {}: use .stl or .3mf",
             out.display()
         );
     }
+    let before = g.stats.triangles;
+    g.simplify(tolerance);
     let name = format!("stg seed {}", params.seed);
     export::write_file(&g.mesh, out, &name)
         .with_context(|| format!("writing {}", out.display()))?;
@@ -154,6 +167,9 @@ fn run(params: &Params, out: &Path, config: Option<&Path>, preview: bool) -> Res
             format!(", {} pinch edges (slicer auto-repairs)", s.bad_edges)
         }
     );
+    if s.triangles < before {
+        println!("  simpler   from {before} triangles, within {tolerance} mm");
+    }
     if s.crumbs_removed > 0 {
         println!("  cleanup   removed {} loose crumbs", s.crumbs_removed);
     }

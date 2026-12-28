@@ -43,7 +43,8 @@ pub enum Outcome {
         path: PathBuf,
         /// The voxel size asked for, mm.
         resolution: f32,
-        result: Result<Stats, String>,
+        /// The stats, and how many triangles there were before simplifying.
+        result: Result<(Stats, usize), String>,
         took: Duration,
     },
 }
@@ -167,14 +168,20 @@ impl Worker {
         });
     }
 
-    /// Regenerate at `params.resolution` and write the mesh plus a `.toml`
-    /// sidecar with the exact parameters.
-    pub fn export(&mut self, params: Params, path: PathBuf, ctx: &eframe::egui::Context) {
+    /// Regenerate at `params.resolution`, simplify to within `tolerance` mm, and
+    /// write the mesh plus a `.toml` sidecar with the exact parameters.
+    pub fn export(
+        &mut self,
+        params: Params,
+        tolerance: f32,
+        path: PathBuf,
+        ctx: &eframe::egui::Context,
+    ) {
         self.exports_running += 1;
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         thread::spawn(move || {
             let start = Instant::now();
-            let result = unless_it_panics(|| write(&params, &path));
+            let result = unless_it_panics(|| write(&params, tolerance, &path));
             let outcome = Outcome::Exported {
                 path,
                 resolution: params.resolution,
@@ -238,13 +245,15 @@ fn draft(params: &Params) -> Params {
     }
 }
 
-fn write(params: &Params, path: &Path) -> Result<Stats, String> {
-    let g = generate(params)?;
+fn write(params: &Params, tolerance: f32, path: &Path) -> Result<(Stats, usize), String> {
+    let mut g = generate(params)?;
+    let before = g.stats.triangles;
+    g.simplify(tolerance);
     let name = format!("stg seed {}", params.seed);
     export::write_file(&g.mesh, path, &name).map_err(|e| e.to_string())?;
     let text = toml::to_string_pretty(params).map_err(|e| e.to_string())?;
     std::fs::write(path.with_extension("toml"), text).map_err(|e| e.to_string())?;
-    Ok(g.stats)
+    Ok((g.stats, before))
 }
 
 /// Turns a crash into an error, so that the app doesn't wait forever.

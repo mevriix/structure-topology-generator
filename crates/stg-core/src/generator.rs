@@ -20,6 +20,7 @@ use crate::sculpture::sculpture;
 pub use crate::sculpture::{Sculpture, Shape};
 use crate::sdf::{Aabb, Node};
 use crate::section::{Profile, Section};
+use crate::simplify;
 pub use crate::styles::{Brutalist, Strands};
 use crate::styles::{brutalist, strands};
 use crate::weathering::Weathering;
@@ -490,6 +491,17 @@ pub struct Generated {
     pub shape: Node,
     pub mesh: Mesh,
     pub stats: Stats,
+}
+
+impl Generated {
+    /// Leave out triangles that aren't needed to stay within `tolerance` mm of
+    /// the surface: see [`simplify::simplify`]. 0 keeps them all.
+    pub fn simplify(&mut self, tolerance: f32) {
+        simplify::simplify(&mut self.mesh, tolerance);
+        self.stats.triangles = self.mesh.triangles.len();
+        self.stats.bad_edges = self.mesh.bad_edges();
+        self.stats.bounds = self.mesh.bounds();
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
