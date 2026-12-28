@@ -295,7 +295,7 @@ impl Params {
     fn close_crevices(&self, shape: Node) -> Node {
         let packed = |s: &Style| matches!(s, Style::Sculpture(s) if s.shape == Shape::Basalt);
         if packed(&self.style) || self.combine.as_ref().is_some_and(|c| packed(&c.style)) {
-            Node::Filled(Box::new(Filled::new(shape)))
+            Node::Filled(Box::new(Filled::narrow(shape)))
         } else {
             shape
         }
@@ -531,8 +531,18 @@ pub struct Stats {
 /// size grows, as [`Stats::voxel`] tells.
 const MAX_POINTS: usize = 450_000_000;
 
+/// Coarsest resolution at which gaps are worth filling, mm. Beyond this, the
+/// mesh can't follow such narrow ones anyway.
+const FINE: f32 = 1.5;
+
+/// The shape to print: what [`Params::build`] makes, with the narrow gaps that
+/// can't be seen filled in. Previews go without that, as it wouldn't show and
+/// takes about half a second.
 pub fn generate(params: &Params) -> Result<Generated, String> {
-    let shape = params.build()?;
+    let mut shape = params.build()?;
+    if params.resolution <= FINE {
+        shape = Node::Filled(Box::new(Filled::hidden(shape)));
+    }
     let (mesh, stats) = realise(params, &shape, &|| false).expect("nothing stops it")?;
     Ok(Generated { shape, mesh, stats })
 }
@@ -622,6 +632,22 @@ mod tests {
             let after = asked * part / 20;
             assert!(run(after).0.is_none(), "after {after} of {asked}");
         }
+    }
+
+    #[test]
+    fn fills_gaps_that_cannot_be_seen() {
+        let p = Params {
+            style: Style::Sculpture(Sculpture::new(Shape::Shards)),
+            resolution: 1.5,
+            ..Default::default()
+        };
+        let (_, plain) = realise(&p, &p.build().unwrap(), &|| false)
+            .unwrap()
+            .unwrap();
+        let filled = generate(&p).unwrap().stats;
+        let more = filled.volume_cm3 / plain.volume_cm3 - 1.0;
+        assert!((0.0005..0.01).contains(&more), "{more}");
+        assert!((filled.bounds.size() - plain.bounds.size()).length() < 0.1);
     }
 
     #[test]
