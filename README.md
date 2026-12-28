@@ -186,7 +186,11 @@ a saved shape directly: `cargo run --release -p stg-app -- examples/sculpture.to
   colour is only for show: it isn't part of the exported shape.
 - The blue box is the printer's build volume; it turns red if the shape is too big.
 - **Export STL / 3MF…** rebuilds at the export voxel size (0.5 mm by default,
-  set under Finish) and writes the mesh plus a `.toml` with its settings.
+  set under Finish) and writes the mesh plus a `.toml` with its settings. It
+  leaves out triangles that make no difference, usually 70 to 95% of them: flat
+  parts get a few big ones, and curves and edges keep as many as they need.
+  **Export tolerance**, also under Finish, is how far the surface may move for
+  that (0.02 mm by default, 0 keeps every triangle).
 - **★ Presets** shows 21 ready-made shapes as pictures; click one to use it,
   then change anything you like. To keep your own, type a name there and press
   **Save**. Tick **Keep my plates** to take only the style, feet and arms from a
@@ -301,7 +305,7 @@ default.
 ## Layout
 
 - `crates/stg-core`: the library (SDF primitives, sections, generator,
-  surface-nets mesher, STL/3MF export). The desktop app will use it directly.
+  surface-nets mesher, simplifier, STL/3MF export). The desktop app will use it directly.
 - `crates/stg-cli`: the `stg` command.
 - `crates/stg-app`: the desktop app (egui + wgpu). `examples/snapshot.rs`
   renders the viewport to a PNG without opening a window.
@@ -316,6 +320,9 @@ default.
 - `cargo run --release -p stg-app --example preset_pictures` draws the pictures
   of the ready-made presets again. They're built into the app, so run it after
   changing or adding a preset.
+- `cargo run --release -p stg-core --example simplify -- 0.02,0.05 examples/*.toml`
+  shows how many triangles an export saves at each tolerance, and measures how
+  far it strays from the full mesh.
 - `cargo run --release -p stg-core --example bench -- 1.5` times every kind of
   shape and fingerprints its mesh, to check that a speed-up changes nothing.
 - Seeds are reproducible forever: the random generator is built in rather than

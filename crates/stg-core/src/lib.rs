@@ -28,6 +28,7 @@ pub mod rng;
 pub mod sculpture;
 pub mod sdf;
 pub mod section;
+pub mod simplify;
 pub mod solids;
 pub mod styles;
 

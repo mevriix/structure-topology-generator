@@ -119,6 +119,7 @@ impl Tab {
 pub struct Quality<'a> {
     pub preview: &'a mut f32,
     pub export: &'a mut f32,
+    pub tolerance: &'a mut f32,
 }
 
 /// The row of tabs. Returns whether one was clicked.
@@ -322,6 +323,7 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
             p.min_tip = d.min_tip;
             *quality.preview = app.preview_resolution;
             *quality.export = app.export_resolution;
+            *quality.tolerance = app.export_tolerance;
         }
     }
 }
@@ -1413,6 +1415,14 @@ fn quality_ui(rows: &mut Rows, p: &mut Params, q: &mut Quality) {
         " mm",
         "Resolution of the saved file. 0.5 mm is plenty for a 0.4 mm nozzle.",
     );
+    rows.slider(
+        q.tolerance,
+        0.0..=0.1,
+        "Export tolerance",
+        " mm",
+        "How far the saved file may stray from the full mesh to use fewer \
+         triangles. 0.02 mm can't be seen in a print; 0 keeps every triangle.",
+    );
     rows.changed = changed;
     rows.checkbox(
         &mut p.sharp_edges,
@@ -1437,10 +1447,11 @@ mod tests {
         let words = search_words(search);
         let mut shown = 0;
         egui::__run_test_ui(|ui| {
-            let (mut preview, mut export) = (1.5, 0.5);
+            let (mut preview, mut export, mut tolerance) = (1.5, 0.5, 0.02);
             let mut q = Quality {
                 preview: &mut preview,
                 export: &mut export,
+                tolerance: &mut tolerance,
             };
             let mut rows = Rows::new(ui, &words);
             for t in Tab::ALL {
@@ -1502,10 +1513,11 @@ mod tests {
         assert!(draw(None, "column", &mut p) >= 6);
         assert_eq!(draw(None, "speaker arms", &mut p), 0);
         for tab in Tab::ALL {
-            let (mut preview, mut export) = (1.0, 1.0);
+            let (mut preview, mut export, mut tolerance) = (1.0, 1.0, 0.02);
             let mut q = Quality {
                 preview: &mut preview,
                 export: &mut export,
+                tolerance: &mut tolerance,
             };
             reset(tab, &mut p, &mut q);
             assert!(p.headphones.is_some() && p.validate().is_ok(), "{tab:?}");
@@ -1548,7 +1560,7 @@ mod tests {
         assert_eq!(find("chamfer"), 1);
         assert_eq!(find("Corner RADIUS"), 2, "one per plate");
         assert_eq!(find("bottom corner radius"), 1);
-        assert_eq!(find("export"), 1);
+        assert_eq!(find("export"), 2);
         assert!(find("feet") >= 1, "found even while the plate is flat");
         assert!(find("tilt") >= 2);
         assert_eq!(find("no such thing"), 0);
@@ -1568,10 +1580,11 @@ mod tests {
         p.top.thickness = 20.0;
         p.bottom.thickness = 20.0;
         p.set_gap(200.0);
-        let (mut preview, mut export) = (1.0, 1.0);
+        let (mut preview, mut export, mut tolerance) = (1.0, 1.0, 0.02);
         let mut q = Quality {
             preview: &mut preview,
             export: &mut export,
+            tolerance: &mut tolerance,
         };
         reset(Tab::Top, &mut p, &mut q);
         assert_eq!(p.top.thickness, Params::default().top.thickness);
