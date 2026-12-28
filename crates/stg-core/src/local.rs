@@ -175,6 +175,7 @@ impl<'a> Local<'a> {
                 Node::Warp(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Grain(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Pose(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
+                Node::Filled(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Extend(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Flared(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Curl(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
