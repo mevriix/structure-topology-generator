@@ -14,9 +14,11 @@ use crate::headphones::{Flared, Saddle};
 use crate::lattice::{Sheet, Struts};
 use crate::limbs::{Curl, Limb};
 use crate::local::Wrap;
+use crate::model::Molded;
 use crate::pose::Pose;
 use crate::sculpture::{Blade, Grain, Plate, Prism, Shell, Strata, Tilted, Tube, Warp};
 use crate::section::Profile;
+use crate::solid::Soup;
 use crate::solids::{Band, Facets, Foam, Gem, Lathe, Stone};
 use crate::weathering::WeatherField;
 
@@ -176,6 +178,10 @@ pub enum Node {
     Flank(Box<Flank>),
     /// A bent bar of any section (see [`crate::limbs`]).
     Limb(Box<Limb>),
+    /// An imported shape with a style applied to it (see [`crate::model`]).
+    Molded(Box<Molded>),
+    /// Loose triangles (see [`crate::solid`]).
+    Soup(Box<Soup>),
     /// Infinite slab between two heights; used to trim parts flat.
     ZRange {
         z0: f32,
@@ -300,6 +306,8 @@ impl Node {
             Node::Skin(n) => n.eval(p),
             Node::Curl(n) => n.eval_on(p, &|q| n.base().eval(q)),
             Node::Flank(n) => n.eval(p),
+            Node::Molded(n) => n.eval_on(p, &|q| n.base().eval(q)),
+            Node::Soup(n) => n.eval(p),
             Node::Band(n) => n.eval(p),
             Node::Gem(n) => n.eval(p),
             Node::Stone(n) => n.eval(p),
@@ -372,6 +380,8 @@ impl Node {
             Node::Limb(n) => n.range(p),
             Node::Curl(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
             Node::Flank(n) => n.range(p),
+            Node::Molded(n) => n.range_on(p, &mut |q| n.base().bound_range(q)),
+            Node::Soup(n) => n.range(p),
             Node::Band(n) => n.range(p),
             Node::Gem(n) => n.range(p),
             Node::Stone(n) => n.range(p),
@@ -458,6 +468,8 @@ impl Node {
             Node::Skin(n) => n.bounds(),
             Node::Curl(n) => n.bounds(),
             Node::Flank(n) => n.bounds(),
+            Node::Molded(n) => n.bounds(),
+            Node::Soup(n) => n.bounds(),
             Node::Band(n) => n.bounds(),
             Node::Gem(n) => n.bounds(),
             Node::Stone(n) => n.bounds(),

@@ -1,5 +1,7 @@
 //! Turns [`Params`] into a shape: two fixed plates plus a seeded form between them.
 
+use std::path::Path;
+
 use glam::{Quat, Vec2, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,7 @@ use crate::lattice::lattice;
 pub use crate::lattice::{Lattice, Pattern};
 use crate::limits;
 use crate::mesh::{Mesh, MeshSettings, Stop, mesh_sdf_unless};
+use crate::model::{self, Model, Molded};
 use crate::pose::{self, Pose};
 use crate::printer::{Fit, Printer};
 use crate::rng::Rng;
@@ -48,6 +51,11 @@ pub struct Params {
     /// count then, and `height` is that of the middle of the rest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headphones: Option<Headphones>,
+    /// Applies the style to a shape from a file, in place of filling the space
+    /// between two plates. Then nothing about the plates or height counts, nor
+    /// does [`Params::headphones`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
     /// Optional erosion, pitting and cracks on top of the style.
     pub weathering: Weathering,
     /// Keep hard edges crisp when meshing (dual contouring). Smooth styles
@@ -93,6 +101,7 @@ impl Default for Params {
             style: Style::default(),
             combine: None,
             headphones: None,
+            model: None,
             weathering: Weathering::default(),
             sharp_edges: true,
             min_tip: 1.5,
@@ -175,6 +184,16 @@ impl Style {
         }
     }
 
+    /// How far its parts blend into each other and into the plates, mm.
+    fn blend(&self) -> f32 {
+        match self {
+            Style::Strands(s) => s.blend,
+            Style::Brutalist(b) => b.blend,
+            Style::Lattice(l) => l.blend,
+            Style::Sculpture(a) => a.blend,
+        }
+    }
+
     /// Built around one upright axis, so it can't lean across to an offset
     /// top plate by itself.
     fn is_upright(&self) -> bool {
@@ -189,6 +208,14 @@ impl Default for Style {
 }
 
 impl Params {
+    /// Call this on settings read from a file in `folder`, so that the imported
+    /// shape they name, if any, is found again.
+    pub fn find_files(&mut self, folder: &Path) {
+        if let Some(m) = &mut self.model {
+            m.find_from(folder);
+        }
+    }
+
     /// Distance between the facing sides of the plates (at the centre of the
     /// top plate, if it's tilted), mm.
     pub fn gap(&self) -> f32 {
@@ -221,6 +248,11 @@ impl Params {
 
     pub fn validate(&self) -> Result<(), String> {
         limits::check(self)?;
+        self.validate_meshing()?;
+        if let Some(m) = &self.model {
+            // The rest takes reading the file, so it's done when building.
+            return m.validate();
+        }
         if self.gap() <= 0.0 {
             return Err(format!(
                 "height {} mm leaves no room between the plates",
@@ -235,12 +267,6 @@ impl Params {
                 return Err(format!("{name} plate must have a positive size"));
             }
         }
-        if !(0.1..=20.0).contains(&self.resolution) {
-            return Err("resolution must be between 0.1 and 20 mm".into());
-        }
-        if !(0.0..=5.0).contains(&self.min_tip) {
-            return Err("thinnest tip must be between 0 and 5 mm".into());
-        }
         if let Some(h) = &self.headphones {
             h.validate(self)?;
             let mut placed = self.clone();
@@ -254,6 +280,16 @@ impl Params {
         self.validate_styles()
     }
 
+    fn validate_meshing(&self) -> Result<(), String> {
+        if !(0.1..=20.0).contains(&self.resolution) {
+            return Err("resolution must be between 0.1 and 20 mm".into());
+        }
+        if !(0.0..=5.0).contains(&self.min_tip) {
+            return Err("thinnest tip must be between 0 and 5 mm".into());
+        }
+        Ok(())
+    }
+
     fn validate_styles(&self) -> Result<(), String> {
         self.style.validate(self)?;
         if let Some(c) = &self.combine {
@@ -265,6 +301,9 @@ impl Params {
     /// Build the signed distance field of the shape.
     pub fn build(&self) -> Result<Node, String> {
         self.validate()?;
+        if let Some(m) = &self.model {
+            return self.build_on_model(m);
+        }
         let mut level = self.clone();
         let mut slide = Vec2::ZERO;
         if let Some(h) = &self.headphones {
@@ -301,26 +340,54 @@ impl Params {
         }
     }
 
+    /// The style applied to an imported shape.
+    fn build_on_model(&self, m: &Model) -> Result<Node, String> {
+        let placed = m.place()?;
+        let top = placed.bounds().max.z;
+        let frame = model::frame(self, m, &placed);
+        frame.validate_styles()?;
+        let mut rng = Rng::new(self.seed);
+        let style = frame.form_alone(&mut rng, 0.0);
+        let style = self.close_crevices(style);
+        let mut r = rng.fork(0x30DE);
+        let shape = Molded::new(m, placed, style, &frame, &mut r);
+        let shape = Node::Molded(Box::new(shape));
+        let w = &self.weathering;
+        Ok(if w.is_active() {
+            w.field(rng.fork(0xEA7).next_u64(), (0.0, top)).on(shape)
+        } else {
+            shape
+        })
+    }
+
+    /// The style, or two combined, without any plates. Growth of the second has
+    /// this much `room` around the first.
+    fn form_alone(&self, rng: &mut Rng, room: f32) -> Node {
+        let (form, blend) = self.style.form(self, rng);
+        let form = Node::smooth_union(form, blend);
+        let Some(c) = &self.combine else {
+            return form;
+        };
+        let mut r = rng.fork(0xC0B1);
+        let (other, other_blend) = c.style.form(self, &mut r);
+        let mut roomy = self.clone();
+        roomy.bottom.profile = self.bottom.profile.grown(room);
+        Node::Combined(Box::new(Combined::new(
+            &roomy,
+            c,
+            (form.clone(), form),
+            Node::smooth_union(other, other_blend),
+            &mut r.fork(1),
+        )))
+    }
+
     /// A headphone stand with its rest still level, straight above the base.
     fn build_headphone_stand(&self, h: &Headphones) -> Node {
         let mut rng = Rng::new(self.seed);
         let slim = h.slim(self);
-        let (form, blend) = self.style.form(&slim, &mut rng);
-        let mut column = Node::smooth_union(form, blend);
-        if let Some(c) = &self.combine {
-            let mut r = rng.fork(0xC0B1);
-            let (other, other_blend) = c.style.form(&slim, &mut r);
-            // Leaves room for growth on the outside of the column.
-            let mut roomy = slim.clone();
-            roomy.bottom.profile = slim.bottom.profile.grown(8.0);
-            column = Node::Combined(Box::new(Combined::new(
-                &roomy,
-                c,
-                (column.clone(), column),
-                Node::smooth_union(other, other_blend),
-                &mut r.fork(1),
-            )));
-        }
+        // Leaves room for growth on the outside of the column.
+        let column = slim.form_alone(&mut rng, 8.0);
+        let blend = self.style.blend();
         let rest = h.saddle(self);
         let column = h.flare(self, column);
         let shape = if self.bottom.end.is_flat() {
@@ -457,15 +524,20 @@ const SPEAKER_CENTRE: f32 = 130.0;
 
 /// See [`Stats::steady`].
 fn steadiness(p: &Params, mesh: &Mesh) -> f32 {
+    let own = mesh.centroid();
     // Headphones hang from the rest, so their weight is straight under it.
     let load = if p.headphones.is_some() {
         0.0
     } else {
         SPEAKER_CENTRE
     };
-    let seat = p.top.offset().extend(p.height - p.top_thickness())
-        + p.top_turn() * Vec3::Z * (p.top_thickness() + load);
-    let own = mesh.centroid();
+    let seat = if p.model.is_some() {
+        // Nothing stands on it.
+        own
+    } else {
+        p.top.offset().extend(p.height - p.top_thickness())
+            + p.top_turn() * Vec3::Z * (p.top_thickness() + load)
+    };
     // Half planes along the edges of the footprint's outline, by direction.
     let floor: Vec<Vec2> = mesh
         .vertices
@@ -515,7 +587,8 @@ pub struct Stats {
     pub bad_edges: usize,
     /// Separate pieces in the mesh; 1 is what you want.
     pub pieces: usize,
-    /// Tiny loose pieces (under 1% of the main one) that were deleted.
+    /// Small loose pieces that were deleted: under 1% of the main one, or 3% for
+    /// an imported shape.
     pub crumbs_removed: usize,
     /// Voxel size actually used (it grows if the requested one would be too fine).
     pub voxel: f32,
@@ -567,8 +640,10 @@ pub fn realise(params: &Params, shape: &Node, stop: Stop) -> Option<Result<(Mesh
             "nothing is left of the shape with these settings".into()
         ));
     }
-    // Weathering can cut off tiny loose crumbs.
-    let (crumbs_removed, pieces) = mesh.remove_crumbs(0.01);
+    // Weathering can cut off tiny loose crumbs, and the surface of an imported
+    // shape the ends of a style.
+    let crumb = if params.model.is_some() { 0.03 } else { 0.01 };
+    let (crumbs_removed, pieces) = mesh.remove_crumbs(crumb);
     mesh.drop_to_bed();
     let bounds = mesh.bounds();
     let stats = Stats {

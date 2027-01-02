@@ -14,6 +14,7 @@ use stg_core::generator::{
     Brutalist, Combine, Lattice, Pattern, Sculpture, Shape, Strands, Style, Way,
 };
 use stg_core::headphones::{self, Column, Curve, Headphones, Rest, fit_column};
+use stg_core::model::{Apply, Model, PATTERN};
 use stg_core::pose::MAX_TILT_DEG;
 use stg_core::section::{Profile, Section};
 use stg_core::weathering::Weathering;
@@ -67,18 +68,40 @@ pub enum Tab {
     Top,
     Bottom,
     Position,
+    /// Where an imported shape goes, instead of the three before.
+    Shape,
     Finish,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Form,
         Tab::Mix,
         Tab::Top,
         Tab::Bottom,
         Tab::Position,
+        Tab::Shape,
         Tab::Finish,
     ];
+
+    /// Those that matter for what's being made.
+    pub(crate) fn of(p: &Params) -> impl Iterator<Item = Tab> {
+        let model = p.model.is_some();
+        Self::ALL.into_iter().filter(move |tab| match tab {
+            Tab::Top | Tab::Bottom | Tab::Position => !model,
+            Tab::Shape => model,
+            _ => true,
+        })
+    }
+
+    /// This one, or another if it doesn't matter for what's being made.
+    pub(crate) fn or_other(self, p: &Params) -> Tab {
+        if Self::of(p).any(|tab| tab == self) {
+            self
+        } else {
+            Tab::Form
+        }
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -87,6 +110,7 @@ impl Tab {
             Tab::Top => "Top",
             Tab::Bottom => "Bottom",
             Tab::Position => "Position",
+            Tab::Shape => "My shape",
             Tab::Finish => "Finish",
         }
     }
@@ -99,17 +123,19 @@ impl Tab {
             Tab::Top => "Top plate",
             Tab::Bottom => "Bottom plate",
             Tab::Position => "Plate positions",
+            Tab::Shape => "My shape",
             Tab::Finish => "Finish",
         }
     }
 
     fn tip(self) -> &'static str {
         match self {
-            Tab::Form => "The kind of shape between the plates",
+            Tab::Form => "What to make, and in which style",
             Tab::Mix => "Combine the form with a second style",
             Tab::Top => "Top plate and speaker arms, or the headband rest",
             Tab::Bottom => "Bottom plate: size, shape and feet",
             Tab::Position => "Distance between the plates, and moving or tilting the top one",
+            Tab::Shape => "Size and position of your shape, and which parts stay solid",
             Tab::Finish => "Weathering and mesh quality",
         }
     }
@@ -123,12 +149,12 @@ pub struct Quality<'a> {
 }
 
 /// The row of tabs. Returns whether one was clicked.
-pub fn tab_bar(ui: &mut egui::Ui, current: &mut Tab, searching: bool) -> bool {
+pub fn tab_bar(ui: &mut egui::Ui, p: &Params, current: &mut Tab, searching: bool) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let size = egui::vec2(ui.available_width() / Tab::ALL.len() as f32, 30.0);
-        for tab in Tab::ALL {
+        let size = egui::vec2(ui.available_width() / Tab::of(p).count() as f32, 30.0);
+        for tab in Tab::of(p) {
             let on = !searching && *current == tab;
             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, tab.name()));
@@ -194,7 +220,9 @@ pub fn settings(
                 .clicked()
             {
                 let headphones = p.headphones.is_some();
+                let model = p.model.as_ref().map(Model::reset);
                 *p = Params::default();
+                p.model = model;
                 if headphones {
                     p.make_headphone_stand();
                 }
@@ -202,7 +230,8 @@ pub fn settings(
             }
         });
     } else {
-        for tab in Tab::ALL {
+        let tabs: Vec<Tab> = Tab::of(p).collect();
+        for tab in tabs {
             tab_settings(&mut rows, tab, p, &mut quality);
         }
         if rows.shown == 0 {
@@ -235,6 +264,9 @@ fn tab_settings(rows: &mut Rows, tab: Tab, p: &mut Params, quality: &mut Quality
             if let Some(h) = &mut p.headphones {
                 column_ui(rows, &mut h.column);
             }
+            if let Some(m) = &mut p.model {
+                model_ui(rows, m);
+            }
             style_ui(rows, "Style", &mut p.style, p.headphones.is_some());
         }
         Tab::Mix => combine_ui(rows, p),
@@ -259,6 +291,7 @@ fn tab_settings(rows: &mut Rows, tab: Tab, p: &mut Params, quality: &mut Quality
             }
         }
         Tab::Position => positions_ui(rows, p),
+        Tab::Shape => placing_ui(rows, p),
         Tab::Finish => {
             weathering_ui(rows, &mut p.weathering);
             quality_ui(rows, p, quality);
@@ -282,6 +315,18 @@ fn reset(tab: Tab, p: &mut Params, quality: &mut Quality) {
             p.style = defaults_of(&p.style, slim);
             if let Some(h) = &mut p.headphones {
                 h.column = Column::default();
+            }
+            if let Some(m) = &mut p.model {
+                let fresh = m.reset();
+                (m.amount, m.depth, m.pattern) = (fresh.amount, fresh.depth, fresh.pattern);
+            }
+        }
+        Tab::Shape => {
+            if let Some(m) = &mut p.model {
+                let fresh = m.reset();
+                m.turn_deg = [0.0; 3];
+                (m.thin, m.base, m.trim) = (fresh.thin, fresh.base, fresh.trim);
+                (m.fit, m.wander) = (fresh.fit, fresh.wander);
             }
         }
         Tab::Mix => {
@@ -617,39 +662,72 @@ fn positions_ui(rows: &mut Rows, p: &mut Params) {
     }
 }
 
-/// What to make. Each kind keeps its own sizes while the app is open, so
-/// switching back and forth loses nothing.
+/// The kinds of thing to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Product {
+    Speaker,
+    Headphones,
+    /// A style applied to an imported shape.
+    Model,
+}
+
+impl Product {
+    pub(crate) fn of(p: &Params) -> Self {
+        match () {
+            _ if p.model.is_some() => Product::Model,
+            _ if p.headphones.is_some() => Product::Headphones,
+            _ => Product::Speaker,
+        }
+    }
+}
+
 pub(crate) fn product_ui(rows: &mut Rows, p: &mut Params) {
     rows.section("What to make");
     let options = [
         (
-            false,
+            Product::Speaker,
             "Speaker stand",
             "Two plates with a form between them",
         ),
         (
-            true,
-            "Headphone stand",
-            "A slim column with a curved rest for the headband",
+            Product::Headphones,
+            "Headphones",
+            "A headphone stand: a slim column with a curved rest for the headband",
+        ),
+        (
+            Product::Model,
+            "My own shape",
+            "Import a shape from a file and apply the style to it",
         ),
     ];
-    let now = p.headphones.is_some();
-    if rows.choice(2, Some(now), &options).is_none() {
+    if let Some(new) = rows.choice(3, Some(Product::of(p)), &options) {
+        set_product(rows.ui.ctx(), p, new);
+    }
+}
+
+/// Change what to make. Each kind keeps its own sizes while the app is open, so
+/// switching back and forth loses nothing.
+pub(crate) fn set_product(ctx: &egui::Context, p: &mut Params, new: Product) {
+    let now = Product::of(p);
+    if now == new {
         return;
     }
-    let id = |headphones: bool| egui::Id::unique(("other-product", headphones));
-    let (old, back) = rows.ui.data_mut(|d| {
+    let id = |kind: Product| egui::Id::unique(("other-product", kind));
+    let (old, back) = ctx.data_mut(|d| {
         d.insert_temp(id(now), p.clone());
-        (p.clone(), d.get_temp::<Params>(id(!now)))
+        (p.clone(), d.get_temp::<Params>(id(new)))
     });
-    if now {
-        p.make_speaker_stand();
-    } else {
-        p.make_headphone_stand();
+    p.model = None;
+    p.make_speaker_stand();
+    match new {
+        Product::Speaker => {}
+        Product::Headphones => p.make_headphone_stand(),
+        Product::Model => p.model = Some(Model::default()),
     }
     let Some(back) = back else {
         return;
     };
+    p.model = back.model;
     p.height = back.height;
     p.top_tilt_deg = back.top_tilt_deg;
     p.top = back.top;
@@ -664,6 +742,188 @@ pub(crate) fn product_ui(rows: &mut Rows, p: &mut Params) {
         && same(&c.style, &b.style)
     {
         c.style = b.style;
+    }
+}
+
+/// Asks the app to let the user choose a file, as that takes a dialog.
+pub(crate) const CHOOSE_FILE: &str = "choose-shape-file";
+
+/// The imported shape, and how the style is applied to it.
+pub(crate) fn model_ui(rows: &mut Rows, m: &mut Model) {
+    rows.section("Your shape");
+    let none = m.file.as_os_str().is_empty();
+    if rows.wants("file open import choose stl obj 3mf model") {
+        let mut tipped = false;
+        let clicked = rows
+            .ui
+            .horizontal(|ui| {
+                let text = if none {
+                    "📂  Choose a file…"
+                } else {
+                    "📂  Change…"
+                };
+                let button = if none {
+                    primary_button(ui, text)
+                } else {
+                    egui::Button::new(text)
+                };
+                let tip = "An STL, OBJ or 3MF file. You can also drop one on the window.";
+                let clicked = ui.add(button).on_hover_text(tip).clicked();
+                if !none {
+                    let tip = "Tips it forwards by 90°, for files that lie on their back. \
+                               Exact turns are on the My shape tab under Advanced.";
+                    if ui.button("Tip over").on_hover_text(tip).clicked() {
+                        // Kept within half a turn, like the slider.
+                        let turned = m.turn_deg[0] + 90.0;
+                        m.turn_deg[0] = if turned > 180.0 {
+                            turned - 360.0
+                        } else {
+                            turned
+                        };
+                        tipped = true;
+                    }
+                }
+                if none {
+                    ui.weak("STL, OBJ or 3MF");
+                } else {
+                    ui.add(egui::Label::new(m.name()).truncate())
+                        .on_hover_text(m.file.display().to_string());
+                }
+                clicked
+            })
+            .inner;
+        rows.changed |= tipped;
+        if clicked {
+            rows.ui
+                .data_mut(|d| d.insert_temp(egui::Id::unique(CHOOSE_FILE), true));
+        }
+    }
+    rows.section("How the style is applied");
+    let options = Apply::ALL.map(|a| {
+        let tip = match a {
+            Apply::MadeOf => "Your shape is built out of the style",
+            Apply::Carved => "The style is cut into the surface, which stays solid inside",
+            Apply::MeltUp => "Your shape turns into the style as it rises",
+            Apply::TornOpen => "Your shape is ripped open in patches, with the style inside",
+            Apply::Overgrown => "The style creeps up over the surface; lattices show best",
+        };
+        (a, a.name(), tip)
+    });
+    if let Some(a) = rows.choice(3, Some(m.apply), &options) {
+        m.apply = a;
+    }
+    if m.apply.has_amount() {
+        rows.percent(
+            &mut m.amount,
+            0.0..=1.0,
+            "Amount",
+            "How much of your shape the style takes over",
+        );
+    }
+    if m.apply.has_depth() {
+        rows.slider(
+            &mut m.depth,
+            0.5..=20.0,
+            "Depth",
+            " mm",
+            "How far the style is cut in, or grows out",
+        );
+    }
+    pattern_ui(rows, m);
+}
+
+fn pattern_ui(rows: &mut Rows, m: &mut Model) {
+    rows.percent(
+        &mut m.pattern,
+        PATTERN,
+        "Style size",
+        "Scales everything in the style, thickness too",
+    );
+}
+
+/// Where the imported shape goes, and which parts of it stay solid.
+fn placing_ui(rows: &mut Rows, p: &mut Params) {
+    let lattice = matches!(p.style, Style::Lattice(_));
+    let Some(m) = &mut p.model else {
+        return;
+    };
+    rows.section("Size and position");
+    model_size_ui(rows, m);
+    for (axis, label, tip) in [
+        (
+            0,
+            "Tip forwards",
+            "Many files lie on their back: try 90 or -90",
+        ),
+        (1, "Tip sideways", "Turns it about the front-to-back line"),
+        (
+            2,
+            "Turn round",
+            "Turns it on the spot, which also turns it in the style",
+        ),
+    ] {
+        rows.slider(&mut m.turn_deg[axis], -180.0..=180.0, label, "°", tip);
+    }
+    rows.slider(
+        &mut m.trim,
+        0.0..=30.0,
+        "Flatten bottom",
+        " mm",
+        "Cuts this much off the bottom, so that it stands flat",
+    );
+    rows.section("What stays solid");
+    rows.slider(
+        &mut m.thin,
+        0.0..=60.0,
+        "Thin parts",
+        " mm",
+        "Parts thinner than this stay as they are, so that ears or handles don't come off. \
+         0 turns it off.",
+    );
+    rows.slider(
+        &mut m.base,
+        0.0..=40.0,
+        "Base",
+        " mm",
+        "Solid at the bottom, up to this height",
+    );
+    rows.section("Style");
+    if !lattice {
+        rows.percent(
+            &mut m.fit,
+            0.7..=2.0,
+            "Style width",
+            "Compared to your shape. Less shows more of the style's own outline, more fills your \
+             shape better.",
+        );
+    }
+    if matches!(m.apply, Apply::MeltUp | Apply::TornOpen | Apply::Overgrown) {
+        rows.percent(
+            &mut m.wander,
+            0.0..=1.0,
+            "Wander",
+            "How far the line between your shape and the style strays",
+        );
+    }
+}
+
+pub(crate) fn model_size_ui(rows: &mut Rows, m: &mut Model) {
+    if m.file.as_os_str().is_empty() {
+        return;
+    }
+    let old = m.size;
+    if rows.slider(
+        &mut m.size,
+        20.0..=256.0,
+        "Longest side",
+        " mm",
+        "Scales your shape evenly, and the style with it",
+    ) && old > 0.0
+    {
+        // The look stays the same.
+        let by = m.size / old;
+        m.pattern = (m.pattern * by).clamp(*PATTERN.start(), *PATTERN.end());
+        m.thin *= by;
     }
 }
 
@@ -1454,7 +1714,8 @@ mod tests {
                 tolerance: &mut tolerance,
             };
             let mut rows = Rows::new(ui, &words);
-            for t in Tab::ALL {
+            let tabs: Vec<Tab> = Tab::of(p).collect();
+            for t in tabs {
                 if tab.is_none_or(|tab| tab == t) {
                     tab_settings(&mut rows, t, p, &mut q);
                 }
@@ -1495,7 +1756,7 @@ mod tests {
             for curve in Curve::ALL {
                 p.headphones.as_mut().unwrap().rest = Rest::new(curve);
                 let before = p.clone();
-                for tab in Tab::ALL {
+                for tab in Tab::of(&before) {
                     assert!(draw(Some(tab), "", &mut p) > 0, "{tab:?} is empty");
                 }
                 assert_eq!(p, before);
@@ -1528,6 +1789,48 @@ mod tests {
     }
 
     #[test]
+    fn an_imported_shape_has_its_own_settings() {
+        for (style, apply) in all_styles().into_iter().zip(Apply::ALL.into_iter().cycle()) {
+            let mut p = Params {
+                style,
+                model: Some(Model {
+                    file: "shape.stl".into(),
+                    size: 90.0,
+                    apply,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let before = p.clone();
+            for tab in Tab::of(&before) {
+                assert!(draw(Some(tab), "", &mut p) > 0, "{tab:?} is empty");
+            }
+            assert_eq!(p, before);
+            assert_eq!(draw(None, "corner radius", &mut p), 0, "no plates");
+            assert_eq!(Tab::Top.or_other(&p), Tab::Form);
+        }
+    }
+
+    #[test]
+    fn switching_products_loses_nothing() {
+        let ctx = egui::Context::default();
+        let mut p = Params {
+            height: 77.0,
+            ..Default::default()
+        };
+        let speaker = p.clone();
+        set_product(&ctx, &mut p, Product::Model);
+        p.model.as_mut().unwrap().file = "shape.stl".into();
+        let model = p.clone();
+        set_product(&ctx, &mut p, Product::Headphones);
+        assert!(p.headphones.is_some() && p.model.is_none());
+        set_product(&ctx, &mut p, Product::Model);
+        assert_eq!(p, model);
+        set_product(&ctx, &mut p, Product::Speaker);
+        assert_eq!(p, speaker);
+    }
+
+    #[test]
     fn drawing_changes_nothing() {
         for style in all_styles() {
             let mut p = Params {
@@ -1543,7 +1846,7 @@ mod tests {
                 ..Default::default()
             });
             let before = p.clone();
-            for tab in Tab::ALL {
+            for tab in Tab::of(&before) {
                 assert!(draw(Some(tab), "", &mut p) > 0, "{tab:?} is empty");
             }
             assert_eq!(p, before);

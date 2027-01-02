@@ -25,7 +25,7 @@ const MAX_POINTS: usize = 8_000_000;
 
 /// How far each spot is from the nearest of a set of grid points.
 #[derive(Clone, Debug)]
-struct Distances {
+pub(crate) struct Distances {
     origin: Vec3,
     spacing: f32,
     dims: [usize; 3],
@@ -40,7 +40,7 @@ impl Distances {
     }
 
     /// To the points that are hits.
-    fn from(grid: &GridPoints) -> Self {
+    pub fn from(grid: &GridPoints) -> Self {
         let [nx, ny, nz] = grid.dims;
         let far = (nx * nx + ny * ny + nz * nz) as f32;
         // Squared distances, in grid steps: along x first, then y, then z.
@@ -83,7 +83,7 @@ impl Distances {
 
     /// Evens out the steps of the grid, so that they don't show as teeth: each
     /// value becomes a bell-shaped average of those up to 6 steps away.
-    fn smooth(mut self) -> Self {
+    pub fn smooth(mut self) -> Self {
         // Row 12 of Pascal's triangle, from the middle out.
         const BELL: [f32; 7] = [924.0, 792.0, 495.0, 220.0, 66.0, 12.0, 1.0];
         let [nx, ny, nz] = self.dims;
@@ -118,8 +118,13 @@ impl Distances {
         self
     }
 
+    /// At each grid point, x fastest.
+    pub fn values(&self) -> &[f32] {
+        &self.values
+    }
+
     /// 0 off the grid.
-    fn at(&self, p: Vec3) -> f32 {
+    pub fn at(&self, p: Vec3) -> f32 {
         let q = (p - self.origin) / self.spacing;
         let last = Vec3::from_array(self.dims.map(|n| n as f32 - 1.0));
         if !(q.cmpge(Vec3::ZERO).all() && q.cmplt(last).all()) {

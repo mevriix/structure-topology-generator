@@ -1,6 +1,6 @@
 //! The window: parameters on the left, the 3D view on the right.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32};
@@ -8,11 +8,14 @@ use eframe::wgpu;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use stg_core::Params;
-use stg_core::generator::{Combine, Sculpture, Stats, Style};
+use stg_core::generator::{Combine, Lattice, Pattern, Sculpture, Stats, Style};
+use stg_core::import;
+use stg_core::model::Found;
+use stg_core::rng::Rng;
 use stg_core::simplify::DEFAULT_TOLERANCE;
 
 use crate::drawable::Drawable;
-use crate::panel::{self, Mode, Tab};
+use crate::panel::{self, Mode, Product, Tab};
 use crate::presets::{self, Presets};
 use crate::simple::{self, Simple};
 use crate::viewport::{Camera, Renderer};
@@ -93,6 +96,8 @@ pub struct App {
     problem: Option<String>,
     /// What else there is to say, and whether that's an error.
     message: Option<(String, bool)>,
+    /// What was done to the imported shape, until it's dismissed.
+    note: Option<String>,
 }
 
 impl App {
@@ -138,6 +143,7 @@ impl App {
             frame_next: true,
             problem,
             message,
+            note: None,
         }
     }
 
@@ -168,6 +174,15 @@ impl App {
             self.s.params.combine = Some(Combine::random(self.s.params.seed));
         }
         self.s.params.fit_styles();
+        if let Some(m) = &mut self.s.params.model {
+            m.randomise(self.s.params.seed);
+            // Lattices suit any shape.
+            let mut r = Rng::new(self.s.params.seed);
+            if r.f32() < 0.35 {
+                let pattern = Pattern::ALL[(r.next_u64() % Pattern::ALL.len() as u64) as usize];
+                self.s.params.style = Style::Lattice(Lattice::new(pattern));
+            }
+        }
         self.start_preview(ctx);
     }
 
@@ -218,6 +233,20 @@ impl App {
                     }
                     Err(e) => self.problem = Some(e),
                 },
+                Outcome::Opened { path, result } => match result {
+                    Ok((new, found)) => {
+                        let p = &mut self.s.params;
+                        panel::set_product(ctx, p, Product::Model);
+                        let size = new.size;
+                        let old = p.model.take().unwrap_or_default();
+                        p.model = Some(old.replaced_by(new));
+                        self.message = None;
+                        self.note = opened(&path, size, &found);
+                        self.frame_next = true;
+                        self.start_preview(ctx);
+                    }
+                    Err(e) => self.message = Some((format!("Import failed: {e}"), true)),
+                },
                 Outcome::Exported {
                     path,
                     resolution,
@@ -267,12 +296,34 @@ impl App {
         self.redraw = true;
     }
 
+    fn choose_shape(&mut self, ctx: &egui::Context) {
+        let mut dialog =
+            rfd::FileDialog::new().add_filter("Shapes (STL, OBJ, 3MF)", &import::EXTENSIONS);
+        if let Some(dir) = &self.s.last_folder {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_shape(path, ctx);
+        }
+    }
+
+    fn open_shape(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.s.last_folder = path.parent().map(Into::into);
+        self.note = None;
+        self.message = Some((format!("Opening {}…", file_name(&path)), false));
+        self.worker.open(path, ctx);
+    }
+
     fn export(&mut self, ctx: &egui::Context) {
         let p = &self.s.params;
+        let name = match &p.model {
+            Some(m) => file_name(&m.file.with_extension("")),
+            None => "shape".into(),
+        };
         let mut dialog = rfd::FileDialog::new()
             .add_filter("3MF (Bambu Studio)", &["3mf"])
             .add_filter("STL", &["stl"])
-            .set_file_name(format!("shape-seed-{}.3mf", p.seed));
+            .set_file_name(format!("{name}-seed-{}.3mf", p.seed));
         if let Some(dir) = &self.s.last_folder {
             dialog = dialog.set_directory(dir);
         }
@@ -323,7 +374,11 @@ impl App {
                 .map_err(|e| e.to_string())
                 .and_then(|t| toml::from_str::<Params>(&t).map_err(|e| e.to_string()));
             match loaded {
-                Ok(p) => {
+                Ok(mut p) => {
+                    if let Some(folder) = path.parent() {
+                        p.find_files(folder);
+                    }
+                    self.frame_next = true;
                     self.s.params = p;
                     self.start_preview(ctx);
                 }
@@ -418,7 +473,12 @@ impl App {
         let searching = !self.search.trim().is_empty();
         let show_presets = self.presets.open && !searching;
         if self.s.mode == Mode::Advanced
-            && panel::tab_bar(ui, &mut self.s.tab, searching || show_presets)
+            && panel::tab_bar(
+                ui,
+                &self.s.params,
+                &mut self.s.tab,
+                searching || show_presets,
+            )
         {
             self.search.clear();
             self.presets.open = false;
@@ -446,9 +506,10 @@ impl App {
             return;
         }
 
+        self.s.tab = self.s.tab.or_other(&self.s.params);
         // Each tab keeps its own scroll position.
         let id = (self.s.tab, searching);
-        let headphones = self.s.params.headphones.is_some();
+        let product = Product::of(&self.s.params);
         egui::ScrollArea::vertical()
             .id_salt(format!("settings-{id:?}"))
             .auto_shrink([false, false])
@@ -468,8 +529,8 @@ impl App {
                 );
                 ui.add_space(8.0);
             });
-        // The other kind of stand is a very different size.
-        self.frame_next |= self.s.params.headphones.is_some() != headphones;
+        // Another kind of thing is a very different size.
+        self.frame_next |= Product::of(&self.s.params) != product;
 
         if changed && self.s.auto_update {
             self.start_preview(&ctx);
@@ -486,9 +547,10 @@ impl App {
             .show(ui, |ui| {
                 // Room for the scroll bar beside the number boxes.
                 ui.set_max_width(ui.available_width() - 8.0);
-                changed = simple::product(ui, &mut self.s.params);
-                // The other kind of stand is a very different size.
-                self.frame_next |= changed;
+                let other;
+                (other, changed) = simple::product(ui, &mut self.s.params);
+                // Another kind of thing is a very different size.
+                self.frame_next |= other;
                 action = self.presets.looks_ui(ui, &self.s.params);
                 changed |= self.simple.ui(ui, &mut self.s.params);
                 ui.add_space(12.0);
@@ -591,10 +653,13 @@ impl App {
                 if s.steady < 5.0 {
                     ui.separator();
                     ui.colored_label(Color32::from_rgb(200, 40, 40), "✖ may tip over")
-                        .on_hover_text(
+                        .on_hover_text(if self.s.params.model.is_some() {
+                            "Its weight is too close to the edge of what touches the desk. \
+                                 Turn it, or flatten the bottom, on the My shape tab."
+                        } else {
                             "The weight on top would sit too close to the edge of the base. \
-                             Move or tilt the top less, or widen the base.",
-                        );
+                                 Move or tilt the top less, or widen the base."
+                        });
                 }
                 if s.pieces > 1 {
                     ui.separator();
@@ -602,9 +667,12 @@ impl App {
                         Color32::from_rgb(200, 40, 40),
                         format!("✖ {} separate pieces", s.pieces),
                     )
-                    .on_hover_text(
-                        "Some parts aren't connected (voids or cracks can cut them off)",
-                    );
+                    .on_hover_text(if self.s.params.model.is_some() {
+                        "Some parts aren't connected. Keep thicker parts solid on the My \
+                             shape tab, or make the style smaller."
+                    } else {
+                        "Some parts aren't connected (voids or cracks can cut them off)"
+                    });
                 }
                 ui.separator();
                 ui.weak(format!(
@@ -613,7 +681,8 @@ impl App {
                     self.took.as_secs_f32()
                 ));
             }
-            if let Some(shown) = &self.shown
+            if self.problem.is_none()
+                && let Some(shown) = &self.shown
                 && (shown.seed != self.s.params.seed || !same_shape(shown, &self.s.params))
             {
                 ui.separator();
@@ -637,6 +706,16 @@ impl App {
         }
         if dismissed {
             self.message = None;
+        }
+        let mut dismissed = false;
+        if let Some(note) = &self.note {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(note);
+                dismissed = ui.small_button("✖").on_hover_text("Dismiss").clicked();
+            });
+        }
+        if dismissed {
+            self.note = None;
         }
     }
 
@@ -737,6 +816,21 @@ impl eframe::App for App {
             }
         }
 
+        let asked = egui::Id::unique(panel::CHOOSE_FILE);
+        if ctx.data_mut(|d| d.remove_temp::<bool>(asked)).is_some() {
+            self.choose_shape(&ctx);
+        }
+        let dropped = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .next()
+        });
+        if let Some(path) = dropped {
+            self.open_shape(path, &ctx);
+        }
+
         egui::Panel::left("params")
             .default_size(340.0)
             .min_size(300.0)
@@ -753,6 +847,37 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, STORAGE_KEY, &self.s);
     }
+}
+
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// What there is to know about a file that was just read, with the shape's longest side
+/// made `size` mm.
+fn opened(path: &Path, size: f32, found: &Found) -> Option<String> {
+    let (own, repairs) = (found.size, found.repairs);
+    let mut text = String::new();
+    let longest = own.max_element();
+    if (size - longest).abs() > 0.01 * longest {
+        text += &format!(
+            " It's {} mm long in the file, so it may be in another unit: made it {size:.0} mm.",
+            if longest < 1.0 {
+                format!("{longest:.3}")
+            } else {
+                format!("{longest:.0}")
+            }
+        );
+    }
+    if repairs.remade {
+        text += " Parts of it overlapped or didn't join up, so it was rebuilt as one solid. \
+                 Very fine details may be softer.";
+    } else if repairs.holes > 0 {
+        let s = if repairs.holes == 1 { "" } else { "s" };
+        text += &format!(" Closed {} hole{s} in it.", repairs.holes);
+    }
+    (!text.is_empty()).then(|| format!("{}:{text}", file_name(path)))
 }
 
 /// Same parameters apart from preview resolution.
