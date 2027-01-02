@@ -179,6 +179,7 @@ impl<'a> Local<'a> {
                 Node::Extend(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Flared(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Curl(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
+                Node::Molded(w) => wrap(&**w, &Local::Whole(w.base()), p, r),
                 Node::Combined(c) => combined(c, &c.parts().map(Local::Whole), p, r),
                 _ => {
                     let made_of: Option<&dyn Pieces> = match n {

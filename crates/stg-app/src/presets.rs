@@ -558,6 +558,13 @@ fn fit(preset: &Params, current: &Params, keep_plates: bool) -> Params {
         printer: current.printer.clone(),
         ..preset.clone()
     };
+    // Presets for stands give their style to an imported shape.
+    if keep_plates || (current.model.is_some() && preset.model.is_none()) {
+        p.model = current.model.clone();
+    }
+    if p.model.is_some() {
+        p.headphones = None;
+    }
     if keep_plates {
         p.height = current.height;
         p.top_tilt_deg = current.top_tilt_deg;

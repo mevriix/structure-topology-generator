@@ -7,6 +7,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use stg_core::generator::{Combine, Sculpture, Style};
+use stg_core::model::{Apply, Model};
 use stg_core::{Params, export, generate, simplify};
 
 mod preview;
@@ -48,6 +49,13 @@ enum Cmd {
         /// describes one.
         #[arg(long)]
         headphones: bool,
+        /// Apply the style to the shape in this file (.stl, .obj or .3mf) instead
+        /// of making a stand.
+        #[arg(short, long, conflicts_with = "headphones")]
+        model: Option<PathBuf>,
+        /// How to apply it: made_of, carved, melt_up, torn_open or overgrown.
+        #[arg(long, value_parser = way)]
+        apply: Option<Apply>,
         /// Override the voxel size in mm (1.0 preview, 0.5 final).
         #[arg(short, long)]
         resolution: Option<f32>,
@@ -76,6 +84,8 @@ fn main() -> Result<()> {
             count,
             random,
             headphones,
+            model,
+            apply,
             resolution,
             tolerance,
             out,
@@ -85,7 +95,12 @@ fn main() -> Result<()> {
                 Some(path) => {
                     let text = fs::read_to_string(path)
                         .with_context(|| format!("reading {}", path.display()))?;
-                    toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+                    let mut p: Params = toml::from_str(&text)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    if let Some(folder) = path.parent() {
+                        p.find_files(folder);
+                    }
+                    p
                 }
                 None => Params::default(),
             };
@@ -94,6 +109,21 @@ fn main() -> Result<()> {
             }
             if headphones {
                 params.make_headphone_stand();
+            }
+            if let Some(file) = &model {
+                let (new, _) = Model::open(file).map_err(anyhow::Error::msg)?;
+                params.headphones = None;
+                params.model = Some(match &params.model {
+                    Some(old) => old.replaced_by(new),
+                    None => new,
+                });
+            }
+            match (&mut params.model, apply) {
+                (Some(m), Some(apply)) => m.apply = apply,
+                (None, Some(_)) => {
+                    bail!("--apply needs a shape to apply the style to: add --model")
+                }
+                _ => {}
             }
             let first = seed.unwrap_or(params.seed);
             for s in first..first + count.max(1) {
@@ -115,6 +145,14 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn way(name: &str) -> Result<Apply, String> {
+    let plain = |s: &str| s.to_lowercase().replace([' ', '-'], "_");
+    let found = Apply::ALL
+        .into_iter()
+        .find(|a| plain(a.key()) == plain(name));
+    found.ok_or_else(|| "use made_of, carved, melt_up, torn_open or overgrown".into())
 }
 
 fn run(
@@ -180,7 +218,7 @@ fn run(
         );
     }
     if s.steady < 5.0 {
-        println!("  WARNING   may tip over: the weight on top would sit past the base");
+        println!("  WARNING   may tip over: the weight would sit past the base");
     }
     println!(
         "  printer   {}",

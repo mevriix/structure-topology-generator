@@ -18,6 +18,7 @@ turned into a triangle mesh at the end, for preview and STL/3MF export.
 | 5 | Sculpted: eighteen randomised, richly detailed shapes | **done** |
 | 6 | Combining any two styles in one shape | **done** |
 | 7 | Headphone stands | **done** |
+| 8 | Applying styles to imported shapes | **done** |
 
 ## Styles
 
@@ -113,7 +114,7 @@ first style.
 
 ![Headphone stands](docs/headphone-stands.png)
 
-Pick **Headphone stand** under *What to make* on the **Form** tab. Any style, or
+Pick **Headphones** under *What to make* on the **Form** tab. Any style, or
 two combined, then fills a slim column that widens towards a base and a curved
 rest for the headband. The bottom row above shows the six ready-made rests.
 
@@ -132,6 +133,42 @@ rest for the headband. The bottom row above shows the six ready-made rests.
 Each kind of stand keeps its own sizes while the app is open, so you can switch
 back and forth. On the command line, add `--headphones`, or start from
 [`examples/headphone-stand.toml`](examples/headphone-stand.toml).
+
+## Your own shapes
+
+![Styles applied to an imported shape](docs/own-shapes.png)
+
+Pick **My own shape** under *What to make*, then choose an STL, OBJ or 3MF file,
+or drop one on the window. Any style, or two combined, is then applied to it:
+
+| Way | What you get |
+|---|---|
+| *Made of it* | your shape, built out of the style |
+| *Carved* | the style cut into the surface, solid inside |
+| *Melt up* | your shape turns into the style as it rises |
+| *Torn open* | ripped open in patches, with the style inside |
+| *Overgrown* | the style creeps up over the surface; lattices show best |
+
+- **Tip over** turns shapes that lie on their back. The **My shape** tab (in
+  advanced mode) has exact turns, the size, and **flatten bottom** for shapes
+  that don't stand by themselves.
+- *Style size* makes the whole pattern finer or coarser. Styles other than
+  lattices lean and narrow along with your shape; *style width* sets how far
+  they fill it.
+- *Thin parts* keeps ears, handles and the like solid, so they don't come off.
+  If the app still reports separate pieces, raise it or lower *style size*.
+- STL and OBJ files don't say which unit they use. Shapes under 30 mm or over
+  250 mm long come in at 150 mm; change that with *longest side*.
+- Holes are closed, and parts that overlap are merged into one solid. Merging
+  loses details smaller than about 1/300 of the shape (1/180 if it has gaps that
+  can't be closed).
+- Settings remember where the file is, not the shape itself. To move them to
+  another computer, keep the file in the same folder as the settings.
+
+On the command line: `stg generate --model bunny.stl --apply torn_open`.
+
+The shape in the picture is the Stanford Bunny, from the Stanford 3D Scanning
+Repository.
 
 ## Desktop app
 
@@ -296,6 +333,11 @@ default.
 - **`headphones`**: makes a headphone stand, with `[headphones.column]` and
   `[headphones.rest]` in place of the top plate. See
   [`examples/headphone-stand.toml`](examples/headphone-stand.toml).
+- **`model`**: applies the style to a shape from a `file` (relative to the
+  settings file) in place of making a stand. `apply` is `made_of`, `carved`,
+  `melt_up`, `torn_open` or `overgrown`; `size` is its longest side; `turn_deg`
+  turns it about x, y and z; `pattern` scales the style. The field comments in
+  `crates/stg-core/src/model.rs` describe the rest.
 - **`weathering`**: `erosion`, `erosion_scale`, `pitting`, `pit_density`,
   `cracks`, `crack_width`, `crack_scale`, `protect_faces`.
 - **`sharp_edges`**: crisp hard edges when meshing (default true).

@@ -13,7 +13,7 @@ use stg_core::headphones::{Column, Headphones};
 use stg_core::section::Profile;
 use stg_core::weathering::Weathering;
 
-use crate::panel::{Rows, curve_ui, defaults_of, product_ui};
+use crate::panel::{Rows, curve_ui, defaults_of, model_size_ui, model_ui, product_ui};
 
 /// Room for the words at either end of a dial.
 const WORD_WIDTH: f32 = 64.0;
@@ -465,6 +465,12 @@ impl Simple {
                 style_name(&c.style)
             ));
         }
+        if let Some(m) = &mut p.model {
+            let mut rows = Rows::new(ui, &[]);
+            rows.section("Size");
+            model_size_ui(&mut rows, m);
+            return changed | rows.changed;
+        }
         heading(
             ui,
             if p.headphones.is_some() {
@@ -516,12 +522,16 @@ impl Simple {
     }
 }
 
-/// The choice between a speaker stand and a headphone stand. Returns whether
-/// it changed.
-pub fn product(ui: &mut egui::Ui, p: &mut Params) -> bool {
+/// What to make, and for an imported shape the file and how the style is
+/// applied. Returns whether the kind of thing changed, and whether anything did.
+pub fn product(ui: &mut egui::Ui, p: &mut Params) -> (bool, bool) {
     let mut rows = Rows::new(ui, &[]);
     product_ui(&mut rows, p);
-    rows.changed
+    let changed = rows.changed;
+    if let Some(m) = &mut p.model {
+        model_ui(&mut rows, m);
+    }
+    (changed, rows.changed)
 }
 
 /// Puts the sliders back: to those of `look`, or else to the style's defaults.

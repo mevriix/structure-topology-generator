@@ -3,7 +3,10 @@
 // No console window behind the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::Path;
+
 use stg_app::app;
+use stg_core::Params;
 
 fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
@@ -25,7 +28,12 @@ fn main() -> eframe::Result {
             // sidecar saved next to an export.
             let initial = std::env::args().nth(1).map(|path| {
                 let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                toml::from_str(&text).map_err(|e: toml::de::Error| e.to_string())
+                let mut p: Params =
+                    toml::from_str(&text).map_err(|e: toml::de::Error| e.to_string())?;
+                if let Some(folder) = Path::new(&path).parent() {
+                    p.find_files(folder);
+                }
+                Ok(p)
             });
             Ok(Box::new(app::App::new(cc, initial)))
         }),

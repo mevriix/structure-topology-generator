@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use stg_core::generator::{Stats, realise};
+use stg_core::model::{Found, Model};
 use stg_core::{Params, export, generate};
 
 use crate::drawable::Drawable;
@@ -38,6 +39,11 @@ pub enum Outcome {
         params: Params,
         result: Result<(Arc<Drawable>, Stats), String>,
         took: Duration,
+    },
+    /// An imported shape has been read.
+    Opened {
+        path: PathBuf,
+        result: Result<(Model, Found), String>,
     },
     Exported {
         path: PathBuf,
@@ -73,6 +79,7 @@ pub struct Worker {
     /// The latest previews, newest last, to go back to at once.
     finished: Vec<Finished>,
     exports_running: usize,
+    opening: usize,
 }
 
 impl Default for Worker {
@@ -91,11 +98,12 @@ impl Worker {
             running: None,
             finished: Vec::new(),
             exports_running: 0,
+            opening: 0,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.running.is_some() || self.exporting()
+        self.running.is_some() || self.exporting() || self.opening > 0
     }
 
     pub fn exporting(&self) -> bool {
@@ -168,6 +176,17 @@ impl Worker {
         });
     }
 
+    /// Read a shape to apply the style to.
+    pub fn open(&mut self, path: PathBuf, ctx: &eframe::egui::Context) {
+        self.opening += 1;
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        thread::spawn(move || {
+            let result = unless_it_panics(|| Model::open(&path));
+            let _ = tx.send((0, Outcome::Opened { path, result }));
+            ctx.request_repaint();
+        });
+    }
+
     /// Regenerate at `params.resolution`, simplify to within `tolerance` mm, and
     /// write the mesh plus a `.toml` sidecar with the exact parameters.
     pub fn export(
@@ -201,6 +220,7 @@ impl Worker {
             let current = self.running.as_mut().filter(|r| r.job == job);
             match &outcome {
                 Outcome::Exported { .. } => self.exports_running -= 1,
+                Outcome::Opened { .. } => self.opening -= 1,
                 Outcome::Draft { .. } => match current {
                     Some(running) => running.drafted = true,
                     None => continue,
@@ -332,6 +352,35 @@ mod tests {
         w.preview(seed(1), &ctx);
         let again = w.poll();
         assert!(Arc::ptr_eq(finished(&first).1, finished(&again).1));
+    }
+
+    #[test]
+    fn opens_shapes() {
+        let (mut w, ctx) = (Worker::new(), Default::default());
+        let path = std::env::temp_dir().join(format!("stg-open-{}.stl", std::process::id()));
+        let shape = generate(&Params {
+            resolution: 4.0,
+            ..Default::default()
+        });
+        export::write_file(&shape.unwrap().mesh, &path, "test").unwrap();
+        let mut open = |path: &Path| {
+            w.open(path.into(), &ctx);
+            assert!(w.busy());
+            let start = Instant::now();
+            loop {
+                assert!(start.elapsed().as_secs() < 60, "nothing came");
+                if let Some(Outcome::Opened { result, .. }) = w.poll().pop() {
+                    assert!(!w.busy());
+                    return result;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let (model, found) = open(&path).unwrap();
+        assert_eq!(model.file, path);
+        assert!((found.size.z - 120.0).abs() < 1.0);
+        assert!(open(Path::new("missing.stl")).is_err());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
